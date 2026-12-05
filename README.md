@@ -1,5 +1,8 @@
 # GitHub Mobile（Flutter · Android / iOS / HarmonyOS）
 
+[![CI](https://github.com/Edwin-wen/githubmobile/actions/workflows/ci.yml/badge.svg)](https://github.com/Edwin-wen/githubmobile/actions/workflows/ci.yml)
+[![HarmonyOS](https://github.com/Edwin-wen/githubmobile/actions/workflows/harmony.yml/badge.svg)](https://github.com/Edwin-wen/githubmobile/actions/workflows/harmony.yml)
+
 一套 Dart 代码，产出 Android、iOS 与 HarmonyOS NEXT 三端原生应用。
 
 ## 功能
@@ -34,6 +37,18 @@ flutter build hap --debug                  # ohos/entry/build/default/outputs/de
 ```
 
 > 鸿蒙上架需 `flutter build app --release` 并配置 AGC 证书。
+
+## 构建产物（CI）
+
+推送到 `main` / `master` 或打 `v*` tag 会自动产出三端构建物：
+
+| 平台 | 产物 | 说明 |
+|---|---|---|
+| Android | `app-{arm64-v8a,armeabi-v7a,x86_64}-release.apk` | debug 签名，可直接装 |
+| iOS | `Runner-unsigned.zip` | 需自行签名 |
+| HarmonyOS | `entry-default-unsigned.hap` | 跑在自建 runner 上，见 CI 文档 |
+
+详见 [docs/04-CI.md](docs/04-CI.md)。
 
 ## 文档
 
