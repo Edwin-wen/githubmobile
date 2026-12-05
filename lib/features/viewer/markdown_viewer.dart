@@ -40,6 +40,8 @@ class MarkdownViewer extends ConsumerWidget {
 
     return MarkdownBody(
       data: markdown,
+      // 注意：iOS 上不要把平台视图（WebView）放进这里——选区层 + 滚动容器会让它渲染成空白。
+      // 因此 MermaidBlock 在 iOS 只显示占位卡片，图表在全屏页渲染。
       selectable: true,
       styleSheet: _styleSheet(context, isDark),
       // 注意：必须接管 `pre` 而不是 `code`。

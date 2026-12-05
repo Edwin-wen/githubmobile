@@ -1,182 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-/// 由 WebView 回传的渲染结果。
-class MermaidRenderResult {
-  const MermaidRenderResult({
-    required this.height,
-    this.svg,
-    this.error,
-  });
-
-  final double height;
-  final String? svg;
-  final String? error;
-
-  bool get hasError => error != null;
-}
-
-/// 在 WebView 中渲染 Mermaid，并把渲染后的高度回传给 Flutter，
-/// 使 WebView 能以正确的高度内联在 Markdown 文档流中。
+/// 内联在 Markdown 流中的 Mermaid 图块。
 ///
-/// 设计要点：
-/// - 资源全部离线内置（assets/webview），不依赖网络，符合「仓库离线可读」目标。
-/// - 渲染完成后主动回传 SVG 尺寸，避免 WebView 撑满整屏。
-/// - 鸿蒙 ArkWeb 对画布有物理像素上限，这里统一用 CSS 逻辑像素并让 Flutter 侧换行。
-class MermaidController {
-  MermaidController({required this.code, required this.isDark});
-
-  final String code;
-  bool isDark;
-
-  WebViewController? _controller;
-
-  WebViewController? get controller => _controller;
-  bool _ready = false;
-  String? _pendingCode;
-
-  final Completer<void> _readyCompleter = Completer<void>();
-  final StreamController<MermaidRenderResult> _results =
-      StreamController<MermaidRenderResult>.broadcast();
-
-  Stream<MermaidRenderResult> get results => _results.stream;
-
-  bool get isReady => _ready;
-
-  Future<WebViewController> ensureController() async {
-    final existing = _controller;
-    if (existing != null) return existing;
-
-    late final WebViewController controller;
-    controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Colors.transparent)
-      ..setNavigationDelegate(NavigationDelegate(
-        onPageFinished: (url) async {
-          if (!kDebugMode) return;
-          debugPrint('[mermaid] page finished: $url');
-          try {
-            final state = await controller.runJavaScriptReturningResult(
-                'document.readyState + "|" + (typeof mermaid) + "|" + document.body.innerHTML.length');
-            debugPrint('[mermaid] probe: $state');
-          } catch (e) {
-            debugPrint('[mermaid] probe failed: $e');
-          }
-        },
-        onWebResourceError: (e) {
-          if (kDebugMode) {
-            debugPrint('[mermaid] resource error: ${e.description} ${e.url}');
-          }
-        },
-      ))
-      ..addJavaScriptChannel(
-        'FlutterBridge',
-        onMessageReceived: (m) {
-          if (kDebugMode && m.message.length < 200) {
-            debugPrint('[mermaid] bridge: ${m.message}');
-          }
-          _onBridgeMessage(m);
-        },
-      );
-
-    // 先把 controller 暴露给 widget 树，再触发加载。
-    // iOS 上 loadFlutterAsset 的 Future 在页面导航完成后并不总会 resolve，
-    // 如果等它完成再赋值，界面会永久停在 loading（实测 WKWebView）。
-    _controller = controller;
-    await controller.loadFlutterAsset('assets/webview/mermaid.html');
-    return controller;
-  }
-
-  void _onBridgeMessage(JavaScriptMessage message) {
-    Map<String, dynamic> data;
-    try {
-      data = jsonDecode(message.message) as Map<String, dynamic>;
-    } catch (_) {
-      return;
-    }
-
-    switch (data['type']) {
-      case 'ready':
-        _ready = true;
-        if (!_readyCompleter.isCompleted) _readyCompleter.complete();
-        final pending = _pendingCode;
-        if (pending != null) {
-          _pendingCode = null;
-          unawaited(_doRender(pending));
-        }
-      case 'resize':
-        final height = (data['height'] as num?)?.toDouble() ?? 0;
-        if (height > 0) {
-          _results.add(MermaidRenderResult(
-            height: height,
-            svg: data['svg'] as String?,
-          ));
-        }
-      case 'rendered':
-        // 尺寸由 resize 事件负责，这里只留存 SVG 供全屏查看/导出
-        break;
-      case 'error':
-        _results.add(MermaidRenderResult(
-          height: 0,
-          error: data['message'] as String? ?? '渲染失败',
-        ));
-    }
-  }
-
-  /// 触发渲染。若页面尚未就绪则排队，就绪后自动执行。
-  Future<void> render(String code, {bool enableZoom = false}) async {
-    if (!_ready) {
-      _pendingCode = code;
-      await ensureController();
-      await _readyCompleter.future.timeout(
-        const Duration(seconds: 10),
-        onTimeout: () {
-          _results.add(const MermaidRenderResult(
-            height: 0,
-            error: 'WebView 加载超时',
-          ));
-        },
-      );
-      if (_pendingCode == null) return; // 已在 ready 回调里渲染
-    }
-    await _doRender(code, enableZoom: enableZoom);
-  }
-
-  Future<void> _doRender(String code, {bool enableZoom = false}) async {
-    final controller = _controller;
-    if (controller == null) return;
-    final payload = jsonEncode(code);
-    await controller.runJavaScript(
-      'window.__render($payload, "${isDark ? 'dark' : 'light'}", $enableZoom);',
-    );
-  }
-
-  Future<void> setTheme(bool dark) async {
-    final controller = _controller;
-    if (controller == null || !_ready) return;
-    await controller.runJavaScript('window.__theme($dark);');
-  }
-
-  Future<void> zoom(String action) async {
-    final controller = _controller;
-    if (controller == null) return;
-    await controller.runJavaScript('window.__zoom("$action");');
-  }
-
-  void dispose() {
-    _results.close();
-    _controller = null;
-    _ready = false;
-  }
-}
-
-/// 内联在 Markdown 流中的 Mermaid 图块：
-/// 渲染完成后按实际高度占位；点击可进全屏查看并双指缩放。
+/// 关键设计（都是踩坑换来的）：
+/// 1. **首帧就挂载 WebView**：WebViewController 的构造是同步的，只有加载是异步的。
+///    如果等 controller 建好再 setState 挂载，iOS 上会一直停在加载圈（实测）。
+/// 2. **宽度由 Flutter 传入**：iOS 的 WKWebView 可能先以 0 宽完成布局（clientWidth 只剩
+///    padding 的 24px），用 JS 自己量宽度会算错缩放。
+/// 3. **尺寸同步回传**：不依赖 requestAnimationFrame —— 平台视图不可见时它会被节流。
 class MermaidBlock extends StatefulWidget {
   const MermaidBlock({
     super.key,
@@ -192,54 +30,86 @@ class MermaidBlock extends StatefulWidget {
 }
 
 class _MermaidBlockState extends State<MermaidBlock> {
-  late MermaidController _ctrl;
-  double _height = 120;
+  late final WebViewController _web;
+
+  double _height = 140;
+  double _viewportWidth = 0;
+  bool _ready = false;
+  bool _rendered = false;
   String? _error;
-  StreamSubscription<MermaidRenderResult>? _sub;
 
   @override
   void initState() {
     super.initState();
-    // 注意：initState 中不能依赖 InheritedWidget（Theme），
-    // 因此这里先构造 controller，深色判定留到 didChangeDependencies。
-    _ctrl = MermaidController(code: widget.code, isDark: false);
-    _sub = _ctrl.results.listen((r) {
-      if (!mounted) return;
-      setState(() {
-        if (r.hasError) {
-          _error = r.error;
-        } else {
-          _error = null;
-          // 加上内边距，避免内容贴边
-          _height = r.height.clamp(60.0, 4000.0) + 16;
-        }
-      });
-    });
+    _web = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.transparent)
+      ..addJavaScriptChannel('FlutterBridge', onMessageReceived: _onBridge);
+    unawaited(_load());
   }
 
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    if (!_started) {
-      _started = true;
-      _ctrl.isDark = dark;
-      _ctrl.render(widget.code).catchError((Object e) {
-        if (mounted) setState(() => _error = '渲染失败：$e');
-      });
-    } else {
-      _ctrl.setTheme(dark);
+  Future<void> _load() async {
+    try {
+      await _web.loadFlutterAsset('assets/webview/mermaid.html');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '加载渲染页失败：$e');
     }
+  }
+
+  void _onBridge(JavaScriptMessage message) {
+    if (message.message.length > 400) return; // 只处理控制消息
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(message.message) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    if (kDebugMode && data['type'] == 'error') {
+      debugPrint('[mermaid] error: ${message.message}');
+    }
+    switch (data['type']) {
+      case 'ready':
+        _ready = true;
+        _renderIfPossible();
+      case 'resize':
+        final h = (data['height'] as num?)?.toDouble() ?? 0;
+        if (!mounted || h <= 0) return;
+        setState(() {
+          _height = h.clamp(60.0, 6000.0) + 16;
+          _rendered = true;
+          _error = null;
+        });
+      case 'error':
+        if (!mounted) return;
+        setState(() => _error = data['message'] as String? ?? '渲染失败');
+    }
+  }
+
+  void _renderIfPossible() {
+    if (!_ready || _viewportWidth <= 0) return;
+    final payload = jsonEncode(widget.code);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final width = _viewportWidth.toStringAsFixed(1);
+    unawaited(
+      _web
+          .runJavaScript(
+            'window.__render($payload, "${dark ? 'dark' : 'light'}", false, $width);',
+          )
+          .catchError((Object e) {
+        if (mounted) setState(() => _error = '渲染失败：$e');
+      }),
+    );
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
-    _ctrl.dispose();
     super.dispose();
   }
+
+  /// iOS 上内嵌 WKWebView 放进 Markdown 的滚动容器里不可靠（实测会渲染成空白），
+  /// 因此只显示可点按的占位卡片，真正的渲染放到全屏页（那里没有滚动容器，已验证正常）。
+  bool get _inlineWebViewSupported => !Platform.isIOS;
 
   @override
   Widget build(BuildContext context) {
@@ -249,57 +119,76 @@ class _MermaidBlockState extends State<MermaidBlock> {
       return _MermaidErrorCard(code: widget.code, error: _error!);
     }
 
-    final controller = _ctrl._controller;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        if (width.isFinite && width > 0 && (width - _viewportWidth).abs() > 1) {
+          _viewportWidth = width;
+          // 首帧拿不到宽度，等这一帧结束再渲染
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _renderIfPossible();
+          });
+        }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Stack(
-        children: <Widget>[
-          // 图表本体
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              border:
-                  Border.all(color: theme.dividerColor.withValues(alpha: 0.5)),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: SizedBox(
-                height: _height,
-                child: controller == null
-                    ? const Center(
-                        child: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+        if (!_inlineWebViewSupported) {
+          return _MermaidTapCard(
+            onTap: widget.onTapFullscreen,
+            preview: widget.code,
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTapFullscreen,
+            child: Stack(
+              children: <Widget>[
+                Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                        color: theme.dividerColor.withValues(alpha: 0.5)),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: SizedBox(
+                      height: _height,
+                      // 内联态禁用 WebView 触摸，点击交给外层；
+                      // 缩放交互留给全屏页。
+                      child: Stack(
+                          children: <Widget>[
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: WebViewWidget(controller: _web),
+                              ),
+                            ),
+                            if (!_rendered)
+                              const Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                ),
+                              ),
+                          ],
                         ),
-                      )
-                    // 内联态禁用 WebView 触摸，避免吞掉点击事件；
-                    // 缩放交互交给点开后的全屏页。
-                    : IgnorePointer(child: WebViewWidget(controller: controller)),
-              ),
-            ),
-          ),
-
-          // 点击热区（覆盖整块，含"查看大图"提示）
-          if (widget.onTapFullscreen != null)
-            Positioned.fill(
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: widget.onTapFullscreen,
-                  borderRadius: BorderRadius.circular(10),
-                  child: Align(
-                    alignment: Alignment.bottomRight,
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
+                    ),
+                  ),
+                ),
+                if (widget.onTapFullscreen != null)
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: IgnorePointer(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.surface
-                              .withValues(alpha: 0.88),
+                          color:
+                              theme.colorScheme.surface.withValues(alpha: 0.88),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
                             color: theme.dividerColor.withValues(alpha: 0.6),
@@ -324,10 +213,74 @@ class _MermaidBlockState extends State<MermaidBlock> {
                       ),
                     ),
                   ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// iOS 的内联占位：一张可点开的卡片，避免在滚动容器里塞平台视图。
+class _MermaidTapCard extends StatelessWidget {
+  const _MermaidTapCard({required this.preview, this.onTap});
+
+  final String preview;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lines = preview.trim().split('\n');
+    final kind = lines.isEmpty ? 'mermaid' : lines.first.trim();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          decoration: BoxDecoration(
+            border: Border.all(color: theme.dividerColor.withValues(alpha: 0.6)),
+            borderRadius: BorderRadius.circular(10),
+            color: theme.colorScheme.surfaceContainerHighest
+                .withValues(alpha: 0.25),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.account_tree_outlined,
+                  size: 20, color: theme.colorScheme.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Mermaid 图表',
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      kind,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-        ],
+              Icon(Icons.chevron_right,
+                  size: 18, color: theme.colorScheme.onSurfaceVariant),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -368,8 +321,7 @@ class _MermaidErrorCard extends StatelessWidget {
               IconButton(
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.copy, size: 16),
-                onPressed: () =>
-                    Clipboard.setData(ClipboardData(text: code)),
+                onPressed: () => Clipboard.setData(ClipboardData(text: code)),
                 tooltip: '复制源码',
               ),
             ],

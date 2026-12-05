@@ -49,8 +49,9 @@ class _MermaidFullscreenPageState extends State<MermaidFullscreenPage> {
           await Future<void>.delayed(const Duration(milliseconds: 80));
           if (!mounted) return;
           final payload = _jsonEscape(widget.code);
+          final width = MediaQuery.sizeOf(context).width;
           await controller.runJavaScript(
-            'window.__render("$payload", "${dark ? 'dark' : 'light'}", true);',
+            'window.__render("$payload", "${dark ? 'dark' : 'light'}", true, $width);',
           );
           if (mounted) setState(() {});
         },

@@ -109,15 +109,20 @@
     post({ type: 'error', message: String(message) });
   }
 
-  function reportSize() {
-    var svg = stage.querySelector('svg');
-    if (!svg) return;
+  var lastViewWidth = 0;
 
-    // 关键：mermaid 默认输出 width="100%"，getBoundingClientRect 在
-    // 尚未完成布局时会得到 0。这里以 viewBox 作为固有尺寸，按容器宽度等比换算，
-    // 得到「在当前屏宽下这张图应该有多高」，Flutter 侧据此设置 WebView 高度。
+  // 用 Dart 传进来的宽度做换算，而不是依赖 WebView 自己的 clientWidth：
+  // iOS 上页面刚开始可能是 0 宽（WKWebView 布局早于 Flutter 平台视图就位），
+  // 那时 clientWidth 只有 padding 的 24px，算出来的缩放完全不对。
+  function reportSize(viewWidth) {
+    if (typeof viewWidth === 'number' && viewWidth > 0) lastViewWidth = viewWidth;
+    var svg = stage.querySelector('svg');
+    if (!svg) {
+      post({ type: 'resize', width: 0, height: 0, naturalWidth: 0, naturalHeight: 0 });
+      return;
+    }
+
     var vb = svg.viewBox && svg.viewBox.baseVal;
-    var containerWidth = Math.max(stage.clientWidth - 24, 240);
     var natW = vb && vb.width ? vb.width : 0;
     var natH = vb && vb.height ? vb.height : 0;
     if (!natW || !natH) {
@@ -126,12 +131,16 @@
       natH = rect.height || 160;
     }
 
-    // 全屏/可缩放模式下由 svg-pan-zoom 接管尺寸，不上报内联高度
+    var avail = lastViewWidth > 0
+      ? lastViewWidth - 24
+      : Math.max(stage.clientWidth - 24, 240);
+    if (avail < 240) avail = 240;
+
     if (stage.classList.contains('zoomable')) {
       post({
         type: 'resize',
-        width: Math.ceil(stage.clientWidth),
-        height: Math.ceil(stage.clientHeight),
+        width: Math.ceil(avail),
+        height: Math.ceil(stage.clientHeight || avail),
         naturalWidth: natW,
         naturalHeight: natH,
         zoomable: true,
@@ -139,15 +148,11 @@
       return;
     }
 
-    // 内联模式：按容器宽度等比换算，得到合适的展示高度
-    var scale = Math.min(containerWidth / natW, 1.6);
-    var displayW = natW * scale;
-    var displayH = natH * scale;
-
+    var scale = Math.min(avail / natW, 1.6);
     post({
       type: 'resize',
-      width: Math.ceil(displayW),
-      height: Math.ceil(displayH),
+      width: Math.ceil(natW * scale),
+      height: Math.ceil(natH * scale),
       naturalWidth: natW,
       naturalHeight: natH,
       scale: scale,
@@ -200,7 +205,17 @@
     }
   }
 
-  window.__render = function (code, theme, enableZoom) {
+  window.__render = function (code, theme, enableZoom, viewWidth) {
+    try {
+      __renderInner(code, theme, enableZoom, viewWidth);
+    } catch (e) {
+      // 同步异常在 iOS 的 runJavaScript 里可能被吞掉，必须自己上报
+      showError('渲染初始化异常：' + (e && e.message ? e.message : e));
+    }
+  };
+
+  function __renderInner(code, theme, enableZoom, viewWidth) {
+    if (typeof viewWidth === 'number' && viewWidth > 0) lastViewWidth = viewWidth;
     var seq = ++renderSeq;
     setTheme(theme === 'dark');
     loading.style.display = 'block';
@@ -234,24 +249,23 @@
         loading.style.display = 'none';
         stage.innerHTML = result.svg;
         if (enableZoom) setupPanZoom();
-        // 等一帧，让布局稳定后再回传尺寸
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            reportSize();
-            post({ type: 'rendered', svg: result.svg });
-          });
-        });
+        // 同步上报：不依赖 rAF（iOS 上平台视图不可见时 rAF 会被节流甚至不触发）
+        reportSize(lastViewWidth);
+        post({ type: 'rendered', svg: result.svg });
       })
       .catch(function (err) {
         if (seq !== renderSeq) return;
-        // 清理 mermaid 可能残留的错误节点
         var stray = document.getElementById('d' + id);
         if (stray) stray.remove();
         showError('图表渲染失败：' + (err && err.message ? err.message : err));
       });
-  };
+  }
 
   window.__theme = setTheme;
+
+  window.addEventListener('resize', function () {
+    if (stage.querySelector('svg')) reportSize(lastViewWidth);
+  });
 
   window.__zoom = function (action) {
     if (!panZoom) return false;
