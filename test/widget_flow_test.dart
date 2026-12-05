@@ -46,6 +46,25 @@ void main() {
       expect(find.text('octocat/hello-world'), findsNothing);
     });
 
+    testWidgets('筛选无结果时提示"该分类下没有仓库"', (tester) async {
+      // 默认 800x600 视口里"归档" chip 会被横向滚出屏幕，放大视口以便点中
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrap(const RepoListPage()));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 用 ChoiceChip 定位：列表卡片上也有“归档”徽标，纯文本会命中两个
+      await tester.tap(find.widgetWithText(ChoiceChip, '归档'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('该分类下没有仓库'), findsOneWidget);
+      expect(find.text('没有匹配的仓库'), findsNothing);
+    });
+
     testWidgets('搜索过滤', (tester) async {
       await tester.pumpWidget(_wrap(const RepoListPage()));
       await tester.pump();

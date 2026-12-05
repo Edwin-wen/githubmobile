@@ -45,8 +45,7 @@ class FakeGithubApi extends GithubApi {
         name: 'archived-lib',
         fullName: 'octocat/archived-lib',
         defaultBranch: 'master',
-        archived: true,
-        fork: true,
+        fork: true,  // 故意不带 archived：用于测「归档」筛选为空时的空态
         language: 'C++',
       ),
     ];

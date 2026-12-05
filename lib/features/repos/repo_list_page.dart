@@ -276,7 +276,8 @@ class _RepoListPageState extends ConsumerState<RepoListPage> {
         children: <Widget>[
           const SizedBox(height: 120),
           _EmptyView(
-            hasQuery: state.query.isNotEmpty || state.filter != RepoFilter.all,
+            hasQuery: state.query.isNotEmpty,
+            hasFilter: state.filter != RepoFilter.all,
           ),
         ],
       );
@@ -546,23 +547,33 @@ class _Badge extends StatelessWidget {
 }
 
 class _EmptyView extends StatelessWidget {
-  const _EmptyView({required this.hasQuery});
+  const _EmptyView({required this.hasQuery, required this.hasFilter});
 
   final bool hasQuery;
+  final bool hasFilter;
+
+  /// 搜索无结果、筛选无结果、真的没有仓库——三种情况文案与图标都应不同，
+  /// 否则用户会以为"搜索失败"而其实是分类为空。
+  ({IconData icon, String text}) get _content {
+    if (hasQuery) return (icon: Icons.search_off, text: '没有匹配的仓库');
+    if (hasFilter) return (icon: Icons.folder_off_outlined, text: '该分类下没有仓库');
+    return (icon: Icons.folder_open_outlined, text: '还没有可访问的仓库');
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final content = _content;
     return Column(
       children: <Widget>[
         Icon(
-          hasQuery ? Icons.search_off : Icons.folder_open_outlined,
+          content.icon,
           size: 44,
           color: theme.colorScheme.onSurfaceVariant,
         ),
         const SizedBox(height: 12),
         Text(
-          hasQuery ? '没有匹配的仓库' : '还没有可访问的仓库',
+          content.text,
           style: theme.textTheme.bodyMedium
               ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),

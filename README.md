@@ -54,6 +54,7 @@ flutter build hap --debug                  # ohos/entry/build/default/outputs/de
 
 | 文档 | 内容 |
 |---|---|
+| [05-验收报告](docs/05-验收报告.md) | **逐条需求 → 证据**（截图/测试/CI），含未闭环项 |
 | [00-技术选型方案](docs/00-技术选型方案.md) | 选型对比、架构、模块设计、里程碑、风险 |
 | [01-需求与交互规格](docs/01-需求与交互规格.md) | 线框图、数据模型、API 契约 |
 | [02-风险与验证清单](docs/02-风险与验证清单.md) | Spike 计划与实测结论 |
@@ -73,7 +74,7 @@ flutter pub deps | grep -E "material_ui|cupertino_ui"
 ## 测试
 
 ```bash
-flutter test        # 13 个用例：树构建、类型识别、列表/浏览/渲染器
+flutter test        # 33 个用例：树构建/性能、Device Flow 状态机、登录 UI、列表、浏览、渲染器、降级路径
 ```
 
 ## 界面
