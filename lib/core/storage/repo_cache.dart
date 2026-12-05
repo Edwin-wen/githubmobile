@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -31,11 +33,41 @@ class RepoCache {
   Future<Directory> _dir() async {
     final cached = _resolved;
     if (cached != null) return cached;
-    final base = _baseDir ?? await getApplicationSupportDirectory();
+    final base = _baseDir ?? await _baseDirectory();
     final dir = Directory('${base.path}/repo_cache');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     _resolved = dir;
     return dir;
+  }
+
+  /// 取一个可写目录。
+  ///
+  /// 不只用 `getApplicationSupportDirectory()`：鸿蒙的 path_provider 实现里
+  /// 各方法可用性不一致（实测在 HarmonyOS 6.1.1 上 support 目录取到了、但写入没生效），
+  /// 所以按 support → documents → cache → temp → 系统临时目录 逐级降级，
+  /// 并且把失败原因打出来（否则只能看到"缓存静默失效"）。
+  Future<Directory> _baseDirectory() async {
+    final candidates = <String, Future<Directory> Function()>{
+      'support': getApplicationSupportDirectory,
+      'documents': getApplicationDocumentsDirectory,
+      'cache': getApplicationCacheDirectory,
+      'temp': getTemporaryDirectory,
+    };
+    for (final entry in candidates.entries) {
+      try {
+        final dir = await entry.value();
+        if (kDebugMode) {
+          debugPrint('[cache] 使用 ${entry.key} 目录: ${dir.path}');
+        }
+        return dir;
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[cache] ${entry.key} 目录不可用: $e');
+        }
+      }
+    }
+    if (kDebugMode) debugPrint('[cache] 全部目录不可用，退回系统临时目录');
+    return Directory.systemTemp;
   }
 
   /// FNV-1a 64 位，输出 16 位十六进制。
@@ -65,8 +97,8 @@ class RepoCache {
       final age = savedAt == null ? null : _clock().difference(savedAt);
       if (age != null && age > (maxAge ?? ttl)) return null;
       return envelope['payload'] as String?;
-    } catch (_) {
-      // 缓存损坏不应影响主流程
+    } catch (e) {
+      if (kDebugMode) debugPrint('[cache] 读失败 $key: $e');
       return null;
     }
   }
@@ -80,8 +112,9 @@ class RepoCache {
         'savedAt': _clock().toIso8601String(),
         'payload': payload,
       }));
-    } catch (_) {
-      // 写失败只影响离线可用性，不抛给 UI
+    } catch (e) {
+      // 写失败只影响离线可用性，不抛给 UI，但日志要留痕
+      if (kDebugMode) debugPrint('[cache] 写失败 $key: $e');
     }
   }
 

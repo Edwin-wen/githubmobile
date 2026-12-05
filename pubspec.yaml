@@ -33,8 +33,10 @@ dependencies:
   shared_preferences:
     path: vendor/ohos/shared_preferences
 
-  # 鸿蒙安全存储：父包不声明 ohos 子包，必须显式引入适配实现
-  flutter_secure_storage: ^9.2.4
+  # 鸿蒙安全存储：上游 API 包没有 ohos 分支（会抛 unsupported_platform），
+  # 这里用 vendor 的补丁版；平台实现见下面的 *_ohos 包。
+  flutter_secure_storage:
+    path: vendor/ohos/flutter_secure_storage
   flutter_secure_storage_ohos:
     path: vendor/ohos/flutter_secure_storage_ohos
 
