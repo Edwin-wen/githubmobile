@@ -69,6 +69,23 @@ void main() {
   });
 
   group('requestDeviceCode', () {
+    test('client_id 无效时（GitHub 返回 404/Not Found）给出可诊断提示', () async {
+      final client = DeviceFlowClient(
+        clientId: 'fake-client-id',
+        dio: _dioWith((_) async => jsonEncode(<String, dynamic>{
+              'error': 'Not Found',
+            })),
+      );
+      expect(
+        () => client.requestDeviceCode(),
+        throwsA(isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('404'), contains('Enable Device Flow')),
+        )),
+      );
+    });
+
     test('未配置 client_id 时给出可读错误', () async {
       final client = DeviceFlowClient(dio: _dioWith((_) async => '{}'));
       expect(

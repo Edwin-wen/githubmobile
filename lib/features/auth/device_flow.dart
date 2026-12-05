@@ -42,8 +42,9 @@ class DeviceFlowFailure extends DeviceFlowState {
 /// 为什么用 Device Flow：移动端是公共客户端，无法安全保存 client_secret，
 /// 而 GitHub 的授权码交换强制要求 secret。设备码流程官方明确不需要 secret。
 class DeviceFlowClient {
-  DeviceFlowClient({Dio? dio})
-      : _dio = dio ??
+  DeviceFlowClient({Dio? dio, String? clientId})
+      : _clientId = clientId ?? AppConfig.githubClientId,
+        _dio = dio ??
             Dio(BaseOptions(
               connectTimeout: AppConfig.networkTimeout,
               receiveTimeout: AppConfig.networkTimeout,
@@ -52,6 +53,9 @@ class DeviceFlowClient {
                 'Content-Type': 'application/x-www-form-urlencoded',
               },
             ));
+
+  /// OAuth App 的 client_id。默认取编译期注入的值，测试可显式传入。
+  final String _clientId;
 
   final Dio _dio;
   Timer? _pollTimer;
@@ -64,7 +68,7 @@ class DeviceFlowClient {
   /// 第一步：申请设备码 + 用户码。
   Future<({String deviceCode, String userCode, String verificationUri,
       int interval, int expiresIn})> requestDeviceCode() async {
-    if (AppConfig.githubClientId.isEmpty) {
+    if (_clientId.isEmpty) {
       throw StateError(
         '未配置 GitHub OAuth App 的 client_id。\n'
         '请用 --dart-define=GITHUB_CLIENT_ID=xxx 启动，'
@@ -75,16 +79,23 @@ class DeviceFlowClient {
     final res = await _dio.post<Map<String, dynamic>>(
       AppConfig.githubDeviceCodeUrl,
       data: <String, String>{
-        'client_id': AppConfig.githubClientId,
+        'client_id': _clientId,
         'scope': oauthScope,
       },
     );
 
     final data = res.data ?? const <String, dynamic>{};
     if (data['error'] != null) {
-      throw StateError(data['error_description'] as String? ??
-          data['error'] as String? ??
-          '申请设备码失败');
+      // 实测（2026-12）：client_id 不存在时 GitHub 返回 404 + {"error":"Not Found"}，
+      // 而不是旧文档里的 incorrect_client_credentials，直接用原文会让人一头雾水。
+      final code = data['error'].toString();
+      if (code == 'Not Found' || code == 'not_found') {
+        throw StateError(
+          'GitHub 返回 404：client_id 可能无效\n'
+          '请确认 OAuth App 存在、且已勾选 Enable Device Flow。',
+        );
+      }
+      throw StateError(data['error_description'] as String? ?? code);
     }
 
     return (
@@ -130,7 +141,7 @@ class DeviceFlowClient {
         final res = await _dio.post<Map<String, dynamic>>(
           AppConfig.githubTokenUrl,
           data: <String, String>{
-            'client_id': AppConfig.githubClientId,
+            'client_id': _clientId,
             'device_code': deviceCode,
             'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
           },
@@ -215,7 +226,7 @@ class DeviceFlowClient {
     final res = await _dio.post<Map<String, dynamic>>(
       AppConfig.githubTokenUrl,
       data: <String, String>{
-        'client_id': AppConfig.githubClientId,
+        'client_id': _clientId,
         'grant_type': 'refresh_token',
         'refresh_token': refreshToken,
       },
