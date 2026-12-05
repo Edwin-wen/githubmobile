@@ -26,7 +26,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (auth is AuthUnknown) {
         return loggingIn ? null : '/login';
       }
-      if (auth is AuthSignedOut) {
+      if (auth is AuthSignedOut || auth is AuthRestoreFailed) {
         return loggingIn ? null : '/login';
       }
       if (auth is AuthSignedIn && loggingIn) {

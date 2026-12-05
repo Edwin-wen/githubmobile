@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models.dart';
+import '../../shared/widgets/api_image.dart';
+import '../auth/auth_controller.dart';
 import '../browser/tree_index.dart';
 import 'code_highlighter.dart';
 import 'code_viewer.dart';
@@ -51,6 +53,7 @@ class FileViewer extends ConsumerWidget {
           url: 'https://raw.githubusercontent.com/$owner/$repo/$branch/${_encodePath(file.path)}',
           name: name,
           size: file.size,
+          token: ref.watch(authTokenProvider),
         );
       }
       return _NoticeCard(
@@ -157,11 +160,13 @@ class _ImageViewer extends StatefulWidget {
     required this.url,
     required this.name,
     required this.size,
+    this.token,
   });
 
   final String url;
   final String name;
   final int size;
+  final String? token;
 
   @override
   State<_ImageViewer> createState() => _ImageViewerState();
@@ -199,8 +204,9 @@ class _ImageViewerState extends State<_ImageViewer> {
               maxScale: 6.0,
               boundaryMargin: const EdgeInsets.all(60),
               child: Center(
-                child: Image.network(
-                  widget.url,
+                child: ApiImage(
+                  url: widget.url,
+                  token: widget.token,
                   fit: BoxFit.contain,
                   loadingBuilder: (context, child, progress) {
                     if (progress == null) return child;

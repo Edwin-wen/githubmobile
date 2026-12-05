@@ -153,6 +153,15 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
                   if (authState is AuthUnknown)
                     const _StartupIndicator()
+                  else if (authState is AuthRestoreFailed)
+                    _RestoreFailedPanel(
+                      state: authState,
+                      onRetry: () =>
+                          ref.read(authControllerProvider).restore(),
+                      onSignOut: () async {
+                        await ref.read(authControllerProvider).signOut();
+                      },
+                    )
                   else if (_flow is DeviceFlowWaiting)
                     _DeviceCodePanel(
                       state: _flow as DeviceFlowWaiting,
@@ -231,6 +240,72 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 断网导致会话恢复失败：提供重试，且保留本地凭据。
+class _RestoreFailedPanel extends StatelessWidget {
+  const _RestoreFailedPanel({
+    required this.state,
+    required this.onRetry,
+    required this.onSignOut,
+  });
+
+  final AuthRestoreFailed state;
+  final VoidCallback onRetry;
+  final VoidCallback onSignOut;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final who = state.user?.login;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Icon(Icons.wifi_off_rounded,
+            size: 44, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(height: 12),
+        Text(
+          '无法连接 GitHub',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          who == null
+              ? '请检查网络后重试，登录状态仍保留在本机。'
+              : '账号 $who 的登录状态仍保留在本机，联网后重试即可。',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            state.message,
+            style: theme.textTheme.labelSmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh, size: 18),
+          label: const Text('重试'),
+        ),
+        const SizedBox(height: 6),
+        TextButton(
+          onPressed: onSignOut,
+          child: const Text('改用其他账号登录'),
+        ),
+      ],
     );
   }
 }

@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../../shared/widgets/api_image.dart';
+import '../auth/auth_controller.dart';
 
 import '../../app/theme.dart';
 import 'code_highlighter.dart';
@@ -13,7 +17,7 @@ import 'mermaid_view.dart';
 /// 两个关键定制：
 /// 1. `code` 块：用 re_highlight 做语法高亮，而不是纯色块。
 /// 2. Mermaid：识别 ```mermaid 代码块，替换为可缩放的 WebView 图块。
-class MarkdownViewer extends StatelessWidget {
+class MarkdownViewer extends ConsumerWidget {
   const MarkdownViewer({
     super.key,
     required this.markdown,
@@ -28,9 +32,11 @@ class MarkdownViewer extends StatelessWidget {
   final String branch;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    // 私有仓库的图片必须带 token，否则 raw 地址返回 404
+    final token = ref.watch(authTokenProvider);
 
     return MarkdownBody(
       data: markdown,
@@ -61,6 +67,7 @@ class MarkdownViewer extends StatelessWidget {
         owner: owner,
         repo: repo,
         branch: branch,
+        token: token,
       ),
     );
   }
@@ -355,6 +362,7 @@ class _MarkdownImage extends StatelessWidget {
     required this.owner,
     required this.repo,
     required this.branch,
+    this.token,
   });
 
   final Uri uri;
@@ -363,6 +371,7 @@ class _MarkdownImage extends StatelessWidget {
   final String owner;
   final String repo;
   final String branch;
+  final String? token;
 
   @override
   Widget build(BuildContext context) {
@@ -373,8 +382,9 @@ class _MarkdownImage extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(6),
-        child: Image.network(
-          resolved,
+        child: ApiImage(
+          url: resolved,
+          token: token,
           fit: BoxFit.contain,
           loadingBuilder: (context, child, progress) {
             if (progress == null) return child;

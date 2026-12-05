@@ -24,6 +24,16 @@ class AuthSignedOut extends AuthState {
   final String? message;
 }
 
+/// 本地有凭据，但恢复会话时网络不可用。
+/// 关键：**不能**因此清掉 token，否则一次断网就要求用户重新授权。
+class AuthRestoreFailed extends AuthState {
+  const AuthRestoreFailed({required this.message, required this.user});
+  final String message;
+
+  /// 上次成功登录的账号（若本地有缓存则用于展示）。
+  final GhUser? user;
+}
+
 class AuthSignedIn extends AuthState {
   const AuthSignedIn({required this.user, required this.auth});
   final GhUser user;
@@ -63,6 +73,9 @@ class AuthNotifier extends ChangeNotifier {
   StoredAuth? _currentAuth;
   String? _tokenOverride;
 
+  /// 最近一次成功拉到的账号，用于断网时仍能显示「已登录的是谁」。
+  GhUser? _lastKnownUser;
+
   AuthState get state => _state;
 
   void _setState(AuthState next) {
@@ -95,6 +108,7 @@ class AuthNotifier extends ChangeNotifier {
 
       try {
         final user = await api.currentUser();
+        _lastKnownUser = user;
         await _store.saveLastLogin(user.login);
         _setState(AuthSignedIn(user: user, auth: _currentAuth!));
       } on UnauthorizedException {
@@ -110,8 +124,11 @@ class AuthNotifier extends ChangeNotifier {
           await _signOutInternal(message: _msg(e));
         }
       } catch (e) {
-        // 网络问题：保留登录态，但界面需要能提示
-        _setState(AuthSignedOut(message: '无法连接 GitHub：${_msg(e)}'));
+        // 网络问题：凭据仍在本地，保留它并提示可重试，不要退回未登录。
+        _setState(AuthRestoreFailed(
+          message: '无法连接 GitHub：${_msg(e)}',
+          user: _lastKnownUser,
+        ));
       }
     });
   }
@@ -222,4 +239,9 @@ final currentApiProvider = Provider<GithubApi>(
 
 final rateLimitProvider = Provider<RateLimitSnapshot>(
   (ref) => ref.watch(authControllerProvider).rateLimit,
+);
+
+/// 当前 access token（渲染层取图用）。测试里可单独覆盖。
+final authTokenProvider = Provider<String?>(
+  (ref) => ref.watch(authControllerProvider).token,
 );

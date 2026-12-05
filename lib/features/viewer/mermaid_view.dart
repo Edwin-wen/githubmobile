@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -57,6 +58,7 @@ class MermaidController {
       ..setBackgroundColor(Colors.transparent)
       ..setNavigationDelegate(NavigationDelegate(
         onPageFinished: (url) async {
+          if (!kDebugMode) return;
           debugPrint('[mermaid] page finished: $url');
           try {
             final state = await controller.runJavaScriptReturningResult(
@@ -66,20 +68,27 @@ class MermaidController {
             debugPrint('[mermaid] probe failed: $e');
           }
         },
-        onWebResourceError: (e) =>
-            debugPrint('[mermaid] resource error: ${e.description} ${e.url}'),
+        onWebResourceError: (e) {
+          if (kDebugMode) {
+            debugPrint('[mermaid] resource error: ${e.description} ${e.url}');
+          }
+        },
       ))
       ..addJavaScriptChannel(
         'FlutterBridge',
         onMessageReceived: (m) {
-          debugPrint('[mermaid] bridge: ${m.message}');
+          if (kDebugMode && m.message.length < 200) {
+            debugPrint('[mermaid] bridge: ${m.message}');
+          }
           _onBridgeMessage(m);
         },
       );
 
-    // 允许 WebView 内的本地资源（asset）相互引用
-    await controller.loadFlutterAsset('assets/webview/mermaid.html');
+    // 先把 controller 暴露给 widget 树，再触发加载。
+    // iOS 上 loadFlutterAsset 的 Future 在页面导航完成后并不总会 resolve，
+    // 如果等它完成再赋值，界面会永久停在 loading（实测 WKWebView）。
     _controller = controller;
+    await controller.loadFlutterAsset('assets/webview/mermaid.html');
     return controller;
   }
 

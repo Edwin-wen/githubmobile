@@ -1,4 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- release 包必须显式声明：Flutter 默认只在 debug manifest 里加 INTERNET，
+         缺了它 release 版会完全无法联网（Failed host lookup）。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 读取网络状态，用于把「离线」和「服务端错误」区分开 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
         android:label="githubmobile"
         android:name="${applicationName}"

@@ -57,6 +57,10 @@ class DeviceFlowClient {
   Timer? _pollTimer;
   bool _cancelled = false;
 
+  /// 当前正在等待结果的轮询。cancel() 必须让它立即失败，
+  /// 否则只取消 Timer 会让 completer 永远悬挂（实测超时是 30s+ 不返回）。
+  Completer<StoredAuth>? _activePoll;
+
   /// 第一步：申请设备码 + 用户码。
   Future<({String deviceCode, String userCode, String verificationUri,
       int interval, int expiresIn})> requestDeviceCode() async {
@@ -102,6 +106,7 @@ class DeviceFlowClient {
   }) async {
     _cancelled = false;
     final completer = Completer<StoredAuth>();
+    _activePoll = completer;
     var currentInterval = interval;
     final deadline = DateTime.now().add(Duration(seconds: expiresIn));
 
@@ -114,6 +119,7 @@ class DeviceFlowClient {
       }
       if (DateTime.now().isAfter(deadline)) {
         onState(const DeviceFlowFailure('授权码已过期，请重新发起登录'));
+        _activePoll = null;
         if (!completer.isCompleted) {
           completer.completeError(StateError('expired_token'));
         }
@@ -135,6 +141,7 @@ class DeviceFlowClient {
         if (data['access_token'] != null) {
           final auth = _authFromTokenResponse(data);
           onState(DeviceFlowSuccess(auth));
+          _activePoll = null;
           if (!completer.isCompleted) completer.complete(auth);
           return;
         }
@@ -150,12 +157,14 @@ class DeviceFlowClient {
             break;
           case 'expired_token':
             onState(const DeviceFlowFailure('授权码已过期，请重新发起登录'));
+            _activePoll = null;
             if (!completer.isCompleted) {
               completer.completeError(StateError('expired_token'));
             }
             return;
           case 'access_denied':
             onState(const DeviceFlowFailure('你已拒绝授权', isDenied: true));
+            _activePoll = null;
             if (!completer.isCompleted) {
               completer.completeError(StateError('access_denied'));
             }
@@ -164,6 +173,7 @@ class DeviceFlowClient {
             onState(const DeviceFlowFailure(
               '该 OAuth App 未启用 Device Flow，请到 GitHub 设置里勾选 Enable Device Flow',
             ));
+            _activePoll = null;
             if (!completer.isCompleted) {
               completer.completeError(StateError('device_flow_disabled'));
             }
@@ -172,6 +182,7 @@ class DeviceFlowClient {
             if (error != null) {
               final desc = data['error_description'] as String? ?? error;
               onState(DeviceFlowFailure('授权失败：$desc'));
+              _activePoll = null;
               if (!completer.isCompleted) {
                 completer.completeError(StateError(desc));
               }
@@ -184,6 +195,7 @@ class DeviceFlowClient {
           // 保持继续
         } else {
           onState(DeviceFlowFailure('网络错误：${e.message}'));
+          _activePoll = null;
           if (!completer.isCompleted) completer.completeError(e);
           return;
         }
@@ -240,6 +252,11 @@ class DeviceFlowClient {
     _cancelled = true;
     _pollTimer?.cancel();
     _pollTimer = null;
+    final pending = _activePoll;
+    _activePoll = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(StateError('已取消'));
+    }
   }
 
   void dispose() => cancel();

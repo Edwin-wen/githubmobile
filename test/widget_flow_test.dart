@@ -16,6 +16,7 @@ Widget _wrap(Widget child) {
     overrides: [
       currentApiProvider.overrideWithValue(FakeGithubApi()),
       currentUserProvider.overrideWithValue(const GhUser(login: 'octocat')),
+      authTokenProvider.overrideWithValue(null),
     ],
     child: MaterialApp(home: child),
   );
