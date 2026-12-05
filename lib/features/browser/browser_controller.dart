@@ -211,6 +211,14 @@ class BrowserController extends Notifier<BrowserState> {
     await load();
   }
 
+  /// 从仓库列表「重新进入」仓库时调用：回到根目录（或指定路径）并关闭已打开的文件。
+  ///
+  /// 为什么需要它：`browserProvider` 是 family 且非 autoDispose，同参数的状态会跨路由保留，
+  /// 不重置的话用户从列表点进仓库会直接看到上次打开的文件，而不是目录。
+  void enterFresh({String? path}) {
+    state = state.copyWith(currentDir: path ?? '', clearOpenFile: true);
+  }
+
   void openDir(String path) {
     state = state.copyWith(currentDir: path, clearOpenFile: true);
   }

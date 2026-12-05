@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -33,7 +34,23 @@ class RepoBrowserPage extends ConsumerStatefulWidget {
 
 class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final TextEditingController _searchCtrl = TextEditingController();
   late final BrowserArgs _args;
+
+  bool _searching = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _toggleSearch({bool on = true}) {
+    setState(() {
+      _searching = on;
+      if (!on) _searchCtrl.clear();
+    });
+  }
 
   @override
   void initState() {
@@ -44,10 +61,12 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
       branch: widget.initialBranch,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctrl = ref.read(browserProvider(_args).notifier)..ensureLoaded(_args);
-      if (widget.initialPath != null && widget.initialPath!.isNotEmpty) {
-        ctrl.openDir(widget.initialPath!);
-      }
+      final ctrl = ref.read(browserProvider(_args).notifier);
+      // 每次新进入都从根（或深链路径）开始，避免复用到上次的文件状态
+      ctrl.enterFresh(
+        path: (widget.initialPath?.isNotEmpty ?? false) ? widget.initialPath : null,
+      );
+      ctrl.ensureLoaded(_args);
     });
   }
 
@@ -110,7 +129,20 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                       const VerticalDivider(width: 0.6),
                     ],
                     Expanded(
-                      child: state.openFilePath != null
+                      child: _searching && _searchCtrl.text.trim().isNotEmpty
+                          ? _SearchResults(
+                              tree: state.tree,
+                              query: _searchCtrl.text.trim(),
+                              onOpenDir: (path) {
+                                ctrl.openDir(path);
+                                _toggleSearch(on: false);
+                              },
+                              onOpenFile: (path) {
+                                ctrl.openFile(path);
+                                _toggleSearch(on: false);
+                              },
+                            )
+                          : state.openFilePath != null
                           ? Column(
                               children: <Widget>[
                                 if (state.offline) const OfflineBanner(),
@@ -130,6 +162,8 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                                 Expanded(
                                   child: _DirPane(
                                     state: state,
+                                    owner: widget.owner,
+                                    repo: widget.repo,
                                     onOpenDir: ctrl.openDir,
                                     onOpenFile: ctrl.openFile,
                                     onGoUp: ctrl.goUp,
@@ -153,7 +187,13 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
     final isFileOpen = state.openFilePath != null;
 
     return AppBar(
-      leading: isFileOpen
+      leading: _searching
+          ? IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: '关闭搜索',
+              onPressed: () => _toggleSearch(on: false),
+            )
+          : isFileOpen
           ? IconButton(
               icon: const Icon(Icons.arrow_back),
               tooltip: '返回目录',
@@ -168,28 +208,50 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                     onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                   ),
                 ),
-      titleSpacing: isFileOpen ? 0 : null,
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            isFileOpen
-                ? state.openFilePath!.split('/').last
-                : '${widget.owner}/${widget.repo}',
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          if (!isFileOpen && state.branch != null)
-            Text(
-              state.branch!,
-              style: theme.textTheme.labelSmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      titleSpacing: (isFileOpen || _searching) ? 0 : null,
+      title: _searching
+          ? TextField(
+              controller: _searchCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: '搜索文件路径…（如 auth/login）',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                isDense: true,
+              ),
+              style: const TextStyle(fontSize: 15),
+              onChanged: (_) => setState(() {}),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  isFileOpen
+                      ? state.openFilePath!.split('/').last
+                      : '${widget.owner}/${widget.repo}',
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                if (!isFileOpen && state.branch != null)
+                  Text(
+                    state.branch!,
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+              ],
             ),
-        ],
-      ),
       actions: <Widget>[
-        if (!isFileOpen)
+        if (!_searching && tree != null)
+          IconButton(
+            tooltip: '搜索文件',
+            icon: const Icon(Icons.search, size: 20),
+            onPressed: () => _toggleSearch(),
+          ),
+        if (!_searching && !isFileOpen)
           PopupMenuButton<String>(
             tooltip: '切换分支',
             icon: const Icon(Icons.alt_route, size: 20),
@@ -223,7 +285,7 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                 )
                 .toList(),
           ),
-        if (tree != null)
+        if (!_searching && tree != null)
           IconButton(
             tooltip: '在 GitHub 打开',
             icon: const Icon(Icons.open_in_new, size: 20),
@@ -239,7 +301,7 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
             },
           ),
       ],
-      bottom: isFileOpen
+      bottom: (isFileOpen || _searching)
           ? null
           : PreferredSize(
               preferredSize: const Size.fromHeight(34),
@@ -342,12 +404,16 @@ class _CrumbChip extends StatelessWidget {
 class _DirPane extends StatelessWidget {
   const _DirPane({
     required this.state,
+    required this.owner,
+    required this.repo,
     required this.onOpenDir,
     required this.onOpenFile,
     required this.onGoUp,
   });
 
   final BrowserState state;
+  final String owner;
+  final String repo;
   final ValueChanged<String> onOpenDir;
   final ValueChanged<String> onOpenFile;
   final VoidCallback onGoUp;
@@ -393,6 +459,15 @@ class _DirPane extends StatelessWidget {
           return _EntryRow(
             node: node,
             onTap: () => node.isDir ? onOpenDir(node.path) : onOpenFile(node.path),
+            onLongPress: () => showEntryMenu(
+              context,
+              node: node,
+              owner: owner,
+              repo: repo,
+              branch: state.branch ?? 'HEAD',
+              onOpen: () =>
+                  node.isDir ? onOpenDir(node.path) : onOpenFile(node.path),
+            ),
           );
         },
     );
@@ -400,10 +475,19 @@ class _DirPane extends StatelessWidget {
 }
 
 class _EntryRow extends StatelessWidget {
-  const _EntryRow({required this.node, required this.onTap});
+  const _EntryRow({
+    required this.node,
+    required this.onTap,
+    this.onLongPress,
+    this.label,
+  });
 
   final TreeNode node;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  /// 显示文本。目录列表里用文件名，搜索结果里用完整路径（便于区分同名文件）。
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -424,6 +508,7 @@ class _EntryRow extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
@@ -432,7 +517,7 @@ class _EntryRow extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                node.name,
+                label ?? node.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 14),
@@ -520,3 +605,174 @@ class _ErrorPane extends StatelessWidget {
   }
 }
 
+
+/// 长按条目的操作菜单：复制路径 / 在 GitHub 打开 / 直接打开。
+Future<void> showEntryMenu(
+  BuildContext context, {
+  required TreeNode node,
+  required String owner,
+  required String repo,
+  required String branch,
+  required VoidCallback onOpen,
+}) async {
+  final url = node.isDir
+      ? 'https://github.com/$owner/$repo/tree/$branch/${node.path}'
+      : 'https://github.com/$owner/$repo/blob/$branch/${node.path}';
+
+  await showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      return SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Row(
+                children: <Widget>[
+                  Icon(node.isDir ? Icons.folder_outlined : Icons.description_outlined,
+                      size: 16, color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      node.path,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.open_in_new),
+              title: const Text('打开'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                onOpen();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.copy_all_outlined),
+              title: const Text('复制路径'),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: node.path));
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已复制：${node.path}')),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.public),
+              title: const Text('在 GitHub 打开'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                final uri = Uri.tryParse(url);
+                if (uri != null) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 仓库内文件搜索：按路径过滤，结果可直接点开。
+class _SearchResults extends StatelessWidget {
+  const _SearchResults({
+    required this.tree,
+    required this.query,
+    required this.onOpenDir,
+    required this.onOpenFile,
+  });
+
+  final RepoTreeIndex? tree;
+  final String query;
+  final ValueChanged<String> onOpenDir;
+  final ValueChanged<String> onOpenFile;
+
+  static const int _maxResults = 300;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final index = tree;
+    if (index == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final q = query.toLowerCase();
+    final matches = <TreeNode>[];
+    for (final node in index.byPath.values) {
+      if (node.path.toLowerCase().contains(q)) {
+        matches.add(node);
+        if (matches.length >= _maxResults) break;
+      }
+    }
+    matches.sort((a, b) => a.path.compareTo(b.path));
+
+    if (matches.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.search_off,
+                size: 40, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(height: 10),
+            Text('没有匹配的文件路径',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: Row(
+            children: <Widget>[
+              Text('${matches.length} 个结果',
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              if (matches.length >= _maxResults) ...<Widget>[
+                const SizedBox(width: 6),
+                Text('（仅显示前 $_maxResults 个）',
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              ],
+            ],
+          ),
+        ),
+        const Divider(height: 0.6),
+        Expanded(
+          child: ListView.separated(
+            itemCount: matches.length,
+            separatorBuilder: (_, _) => const Divider(height: 0.6, indent: 46),
+            itemBuilder: (context, i) {
+              final node = matches[i];
+              return _EntryRow(
+                node: node,
+                label: node.path,
+                onTap: () => node.isDir
+                    ? onOpenDir(node.path)
+                    : onOpenFile(node.path),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}

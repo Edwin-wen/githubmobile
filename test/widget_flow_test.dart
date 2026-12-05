@@ -116,6 +116,57 @@ void main() {
       expect(find.text('core'), findsWidgets);
     });
 
+    testWidgets('仓库内搜索文件路径并能直接打开', (tester) async {
+      await tester.pumpWidget(_wrap(
+        const RepoBrowserPage(owner: 'octocat', repo: 'hello-world'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.byTooltip('搜索文件'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'main.dart');
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 个结果'), findsOneWidget);
+      expect(find.text('lib/main.dart'), findsWidgets);
+
+      await tester.tap(find.text('lib/main.dart').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CodeViewer), findsOneWidget);
+    });
+
+    testWidgets('搜索无匹配时给出空态', (tester) async {
+      await tester.pumpWidget(_wrap(
+        const RepoBrowserPage(owner: 'octocat', repo: 'hello-world'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.byTooltip('搜索文件'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'zzz-not-exist');
+      await tester.pumpAndSettle();
+
+      expect(find.text('没有匹配的文件路径'), findsOneWidget);
+    });
+
+    testWidgets('长按文件弹出操作菜单（复制路径 / 在 GitHub 打开）', (tester) async {
+      await tester.pumpWidget(_wrap(
+        const RepoBrowserPage(owner: 'octocat', repo: 'hello-world'),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.longPress(find.text('README.md').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('复制路径'), findsOneWidget);
+      expect(find.text('在 GitHub 打开'), findsOneWidget);
+    });
+
     testWidgets('打开代码文件显示行号状态栏', (tester) async {
       await tester.pumpWidget(_wrap(
         const RepoBrowserPage(owner: 'octocat', repo: 'hello-world'),
