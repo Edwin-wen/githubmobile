@@ -33,6 +33,12 @@ jobs:
         with:
           tarball: ${{ vars.FLUTTER_OHOS_TARBALL }}
 
+      # 工程里带 ohos/ 目录时，fork 的 tool 会在每次 pub get 前强制校验 HarmonyOS SDK，
+      # 而托管 runner 上没有它。关掉 ohos 平台特性后，Android/iOS 构建不受影响。
+      - name: 关闭 ohos 平台（本次只构建 Android/iOS）
+        run: flutter config --no-enable-ohos
+
+
       - name: 缓存 pub
         uses: actions/cache@v4
         with:
@@ -66,6 +72,12 @@ jobs:
       - uses: ./.github/actions/setup-flutter-ohos
         with:
           tarball: ${{ vars.FLUTTER_OHOS_TARBALL }}
+
+      # 工程里带 ohos/ 目录时，fork 的 tool 会在每次 pub get 前强制校验 HarmonyOS SDK，
+      # 而托管 runner 上没有它。关掉 ohos 平台特性后，Android/iOS 构建不受影响。
+      - name: 关闭 ohos 平台（本次只构建 Android/iOS）
+        run: flutter config --no-enable-ohos
+
 
       - name: 缓存 pub / gradle
         uses: actions/cache@v4
@@ -124,6 +136,12 @@ jobs:
       - uses: ./.github/actions/setup-flutter-ohos
         with:
           tarball: ${{ vars.FLUTTER_OHOS_TARBALL }}
+
+      # 工程里带 ohos/ 目录时，fork 的 tool 会在每次 pub get 前强制校验 HarmonyOS SDK，
+      # 而托管 runner 上没有它。关掉 ohos 平台特性后，Android/iOS 构建不受影响。
+      - name: 关闭 ohos 平台（本次只构建 Android/iOS）
+        run: flutter config --no-enable-ohos
+
 
       - name: 缓存 pub / cocoapods
         uses: actions/cache@v4

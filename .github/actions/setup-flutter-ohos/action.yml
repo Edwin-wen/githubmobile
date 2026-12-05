@@ -42,7 +42,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ steps.paths.outputs.sdk }}
-        key: flutter-ohos-${{ runner.os }}-${{ inputs.tag }}-v2
+        key: flutter-ohos-${{ runner.os }}-${{ inputs.tag }}-v3
 
     - name: 安装 SDK
       id: install
