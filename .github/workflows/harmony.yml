@@ -33,6 +33,9 @@ env:
 jobs:
   hap:
     name: HarmonyOS HAP
+    # 没有自建 runner 时，tag 触发的 job 会一直排队。
+    # 默认只允许手动触发；配好 runner 后把仓库变量 ENABLE_HARMONY_CI 设为 true 即可自动跑。
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_HARMONY_CI == 'true'
     # 自建 macOS runner，需自行安装 DevEco Studio 与 HarmonyOS SDK
     runs-on: [self-hosted, macOS, harmonyos]
     timeout-minutes: 90
