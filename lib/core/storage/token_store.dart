@@ -231,6 +231,14 @@ class AppPrefs {
 
   String? cachedRepoList(String login) => _prefs?.getString('repos_$login');
 
+  /// 上次登录用户的快照（非敏感，仅用于断网时仍能展示"当前账号"）。
+  Future<void> saveLastUserJson(String json) async {
+    final p = await _store;
+    await p.setString('last_user', json);
+  }
+
+  String? lastUserJson() => _prefs?.getString('last_user');
+
   Future<void> clearLoginCache(String login) async {
     final p = await _store;
     await p.remove('repos_$login');

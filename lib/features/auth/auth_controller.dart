@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -93,6 +94,7 @@ class AuthNotifier extends ChangeNotifier {
 
   /// 冷启动恢复登录态。
   Future<void> restore() async {
+    await _prefs.ready;
     await _store.read().then((auth) async {
       if (auth == null) {
         _setState(const AuthSignedOut());
@@ -113,6 +115,7 @@ class AuthNotifier extends ChangeNotifier {
         final user = await api.currentUser();
         _lastKnownUser = user;
         await _store.saveLastLogin(user.login);
+        await _prefs.saveLastUserJson(jsonEncode(user.toJson()));
         _setState(AuthSignedIn(user: user, auth: _currentAuth!));
       } on UnauthorizedException {
         final ok = await _refreshToken();
@@ -127,11 +130,18 @@ class AuthNotifier extends ChangeNotifier {
           await _signOutInternal(message: _msg(e));
         }
       } catch (e) {
-        // 网络问题：凭据仍在本地，保留它并提示可重试，不要退回未登录。
-        _setState(AuthRestoreFailed(
-          message: '无法连接 GitHub：${_msg(e)}',
-          user: _lastKnownUser,
-        ));
+        // 网络问题：凭据仍在本地。若能拿到上次的用户快照，就按"已登录但离线"处理，
+        // 让列表/目录走本地缓存；只有连快照都没有时才要求重试。
+        final cached = _cachedUser();
+        if (cached != null) {
+          _lastKnownUser = cached;
+          _setState(AuthSignedIn(user: cached, auth: _currentAuth!));
+        } else {
+          _setState(AuthRestoreFailed(
+            message: '无法连接 GitHub：${_msg(e)}',
+            user: _lastKnownUser,
+          ));
+        }
       }
     });
   }
@@ -144,7 +154,9 @@ class AuthNotifier extends ChangeNotifier {
     _currentAuth = auth;
     await _store.write(auth);
     final user = await api.currentUser();
+    _lastKnownUser = user;
     await _store.saveLastLogin(user.login);
+    await _prefs.saveLastUserJson(jsonEncode(user.toJson()));
     _setState(AuthSignedIn(user: user, auth: auth));
   }
 
@@ -159,8 +171,10 @@ class AuthNotifier extends ChangeNotifier {
     final auth = StoredAuth(accessToken: token);
     _currentAuth = auth;
     _tokenOverride = null;
+    _lastKnownUser = user;
     await _store.write(auth);
     await _store.saveLastLogin(user.login);
+    await _prefs.saveLastUserJson(jsonEncode(user.toJson()));
     _setState(AuthSignedIn(user: user, auth: auth));
   }
 
@@ -197,6 +211,17 @@ class AuthNotifier extends ChangeNotifier {
     _tokenOverride = null;
     await _store.clear();
     _setState(AuthSignedOut(message: message));
+  }
+
+  /// 读取本地缓存的用户快照（断网时用于维持登录态展示）。
+  GhUser? _cachedUser() {
+    final raw = _prefs.lastUserJson();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return GhUser.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
   }
 
   String _msg(Object e) => e is GhException ? e.message : e.toString();

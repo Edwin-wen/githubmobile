@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
+import 'dart:convert';
+
 import '../../core/network/api_exception.dart';
+import '../../core/storage/repo_cache.dart';
 import '../auth/auth_controller.dart';
 import 'tree_index.dart';
 
@@ -19,6 +22,7 @@ class BrowserState {
     this.fileLoading = false,
     this.fileError,
     this.truncatedFallback = false,
+    this.offline = false,
   });
 
   final String? branch;
@@ -35,6 +39,9 @@ class BrowserState {
   /// 树被 GitHub 截断时是否已降级为逐目录加载。
   final bool truncatedFallback;
 
+  /// 当前展示的是磁盘缓存，且最近一次刷新失败（离线）。
+  final bool offline;
+
   BrowserState copyWith({
     String? branch,
     List<GhBranch>? branches,
@@ -50,6 +57,7 @@ class BrowserState {
     String? fileError,
     bool clearFileError = false,
     bool? truncatedFallback,
+    bool? offline,
   }) =>
       BrowserState(
         branch: branch ?? this.branch,
@@ -63,6 +71,7 @@ class BrowserState {
         fileLoading: fileLoading ?? this.fileLoading,
         fileError: clearFileError ? null : (fileError ?? this.fileError),
         truncatedFallback: truncatedFallback ?? this.truncatedFallback,
+        offline: offline ?? this.offline,
       );
 }
 
@@ -104,21 +113,89 @@ class BrowserController extends Notifier<BrowserState> {
   Future<void> load() async {
     state = state.copyWith(loading: true, clearError: true);
     final api = ref.read(currentApiProvider);
+    final cache = ref.read(repoCacheProvider);
+    final metaKey = repoMetaCacheKey(args.owner, args.repo);
+
+    // ---- 第一步：缓存优先，先用本地数据把界面撑起来（离线也能进） ----
+    var branch = args.branch;
+    var branches = state.branches;
+    final metaRaw = await cache.read(metaKey);
+    if (metaRaw != null) {
+      try {
+        final meta = jsonDecode(metaRaw) as Map<String, dynamic>;
+        branch ??= meta['defaultBranch'] as String?;
+        final rawBranches = (meta['branches'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>();
+        if (rawBranches.isNotEmpty) {
+          branches = rawBranches
+              .map((b) => GhBranch(
+                    name: b['name'] as String? ?? '',
+                    sha: b['sha'] as String? ?? '',
+                  ))
+              .where((b) => b.name.isNotEmpty)
+              .toList(growable: false);
+        }
+      } catch (_) {
+        // 元信息损坏就当没有
+      }
+    }
+
+    if (state.tree == null && branch != null) {
+      final cachedTree =
+          await cache.read(repoTreeCacheKey(args.owner, args.repo, branch));
+      if (cachedTree != null) {
+        try {
+          final tree =
+              RepoTree.fromJson(jsonDecode(cachedTree) as Map<String, dynamic>);
+          state = state.copyWith(
+            loading: false,
+            branch: branch,
+            branches: branches,
+            tree: RepoTreeIndex.build(tree),
+            truncatedFallback: tree.truncated,
+          );
+        } catch (_) {
+          // 缓存损坏则忽略，交给网络
+        }
+      }
+    }
+
+    // ---- 第二步：网络刷新 ----
     try {
       final repo = await api.repo(args.owner, args.repo);
-      final branch = args.branch ?? repo.defaultBranch;
-      final branches = await api.branches(args.owner, args.repo);
-      final tree = await api.treeRecursive(args.owner, args.repo, branch);
-      final index = RepoTreeIndex.build(tree);
+      final resolvedBranch = args.branch ?? repo.defaultBranch;
+      final freshBranches = await api.branches(args.owner, args.repo);
+      final tree = await api.treeRecursive(args.owner, args.repo, resolvedBranch);
+
       state = state.copyWith(
         loading: false,
-        branch: branch,
-        branches: branches,
-        tree: index,
+        branch: resolvedBranch,
+        branches: freshBranches,
+        tree: RepoTreeIndex.build(tree),
         truncatedFallback: tree.truncated,
+        offline: false,
+      );
+
+      await cache.write(
+        metaKey,
+        jsonEncode(<String, dynamic>{
+          'defaultBranch': repo.defaultBranch,
+          'branches': freshBranches
+              .map((b) => <String, String>{'name': b.name, 'sha': b.sha})
+              .toList(growable: false),
+        }),
+      );
+      await cache.write(
+        repoTreeCacheKey(args.owner, args.repo, resolvedBranch),
+        jsonEncode(tree.toJson()),
       );
     } catch (e) {
-      state = state.copyWith(loading: false, error: _msg(e));
+      // 有缓存时降级为"离线查看"，而不是直接报错
+      if (state.tree != null) {
+        state = state.copyWith(loading: false, offline: true);
+      } else {
+        state = state.copyWith(loading: false, error: _msg(e));
+      }
     }
   }
 
@@ -147,10 +224,39 @@ class BrowserController extends Notifier<BrowserState> {
       clearFileError: true,
       file: null,
     );
+
     final api = ref.read(currentApiProvider);
+    final cache = ref.read(repoCacheProvider);
+    // 内容按 blob sha 寻址：命中即最终内容，不需要再用网络校验。
+    final sha = state.tree?.byPath[path]?.sha;
+    final cacheKey =
+        (sha == null || sha.isEmpty) ? null : repoFileCacheKey(args.owner, args.repo, sha);
+
+    if (cacheKey != null) {
+      final cached = await cache.read(cacheKey, maxAge: const Duration(days: 3650));
+      if (cached != null) {
+        final name = path.split('/').last;
+        state = state.copyWith(
+          file: FileContent(
+            path: path,
+            name: name,
+            size: utf8.encode(cached).length,
+            sha: sha!,
+            text: cached,
+          ),
+          fileLoading: false,
+        );
+        return;
+      }
+    }
+
     try {
       final file = await api.fileContent(args.owner, args.repo, path, branch);
       state = state.copyWith(file: file, fileLoading: false);
+      final text = file.text;
+      if (cacheKey != null && text != null && !file.isBinary && !file.isTooLarge) {
+        await cache.write(cacheKey, text);
+      }
     } catch (e) {
       state = state.copyWith(fileLoading: false, fileError: _msg(e));
     }

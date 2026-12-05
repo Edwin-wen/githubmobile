@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,8 @@ import '../../app/app_router.dart';
 import '../../core/app_config.dart';
 import '../../core/models.dart';
 import '../../core/network/api_exception.dart';
+import '../../core/storage/repo_cache.dart';
+import '../../shared/widgets/offline_banner.dart';
 import '../auth/auth_controller.dart';
 
 /// 仓库筛选维度。
@@ -40,6 +44,7 @@ class RepoListState {
     this.error,
     this.query = '',
     this.filter = RepoFilter.all,
+    this.offline = false,
   });
 
   final List<GhRepo> repos;
@@ -51,6 +56,9 @@ class RepoListState {
   final String query;
   final RepoFilter filter;
 
+  /// 当前列表来自本地缓存且刷新失败。
+  final bool offline;
+
   RepoListState copyWith({
     List<GhRepo>? repos,
     int? page,
@@ -61,6 +69,7 @@ class RepoListState {
     bool clearError = false,
     String? query,
     RepoFilter? filter,
+    bool? offline,
   }) =>
       RepoListState(
         repos: repos ?? this.repos,
@@ -71,6 +80,7 @@ class RepoListState {
         error: clearError ? null : (error ?? this.error),
         query: query ?? this.query,
         filter: filter ?? this.filter,
+        offline: offline ?? this.offline,
       );
 
   /// 应用搜索与筛选后的可见列表（客户端过滤，保证已加载内容立即可见）。
@@ -96,6 +106,33 @@ class RepoListController extends Notifier<RepoListState> {
   Future<void> loadInitial() async {
     if (state.loading) return;
     final seq = ++_requestSeq;
+    final cache = ref.read(repoCacheProvider);
+    final login = ref.read(currentUserProvider)?.login;
+    final cacheKey = login == null ? null : 'repos:$login';
+
+    // 缓存优先：有缓存就先渲染，冷启动不必等网络（docs 要求有缓存时首屏 ≤500ms）
+    if (state.repos.isEmpty && cacheKey != null) {
+      final raw = await cache.read(cacheKey);
+      if (raw != null) {
+        try {
+          final list = (jsonDecode(raw) as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .map(GhRepo.fromJson)
+              .toList(growable: false);
+          if (list.isNotEmpty && seq == _requestSeq) {
+            state = state.copyWith(
+              repos: list,
+              loading: false,
+              page: 1,
+              hasMore: list.length >= AppConfig.pageSize,
+            );
+          }
+        } catch (_) {
+          // 缓存损坏则忽略
+        }
+      }
+    }
+
     state = state.copyWith(loading: true, clearError: true, page: 1);
     try {
       final api = ref.read(currentApiProvider);
@@ -106,10 +143,22 @@ class RepoListController extends Notifier<RepoListState> {
         loading: false,
         page: 1,
         hasMore: repos.length >= AppConfig.pageSize,
+        offline: false,
       );
+      if (cacheKey != null) {
+        await cache.write(
+          cacheKey,
+          jsonEncode(repos.map((r) => r.toJson()).toList(growable: false)),
+        );
+      }
     } catch (e) {
       if (seq != _requestSeq) return;
-      state = state.copyWith(loading: false, error: _msg(e));
+      // 有缓存就降级为离线可用，而不是把用户挡在门外
+      if (state.repos.isNotEmpty) {
+        state = state.copyWith(loading: false, offline: true);
+      } else {
+        state = state.copyWith(loading: false, error: _msg(e));
+      }
     }
   }
 
@@ -244,9 +293,18 @@ class _RepoListPageState extends ConsumerState<RepoListPage> {
           ),
         ),
       ),
-      body: RefreshIndicator(
-        onRefresh: () => ref.read(repoListProvider.notifier).loadInitial(),
-        child: _buildBody(state, theme),
+      body: Column(
+        children: <Widget>[
+          if (state.offline)
+            const OfflineBanner(message: '离线模式：显示最近一次拉取的仓库列表'),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () =>
+                  ref.read(repoListProvider.notifier).loadInitial(),
+              child: _buildBody(state, theme),
+            ),
+          ),
+        ],
       ),
     );
   }

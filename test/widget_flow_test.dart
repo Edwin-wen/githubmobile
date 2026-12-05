@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:githubmobile/core/models.dart';
+import 'package:githubmobile/core/storage/repo_cache.dart';
 import 'package:githubmobile/features/auth/auth_controller.dart';
 import 'package:githubmobile/features/browser/repo_browser_page.dart';
 import 'package:githubmobile/features/repos/repo_list_page.dart';
@@ -11,18 +14,32 @@ import 'package:githubmobile/features/viewer/markdown_viewer.dart';
 
 import 'fake_api.dart';
 
+/// 每个测试用独立的临时缓存目录：既避开 path_provider 的平台通道，
+/// 也让缓存行为可预期（不会串测试）。
+late Directory _tmpCacheDir;
+
 Widget _wrap(Widget child) {
   return ProviderScope(
     overrides: [
       currentApiProvider.overrideWithValue(FakeGithubApi()),
       currentUserProvider.overrideWithValue(const GhUser(login: 'octocat')),
       authTokenProvider.overrideWithValue(null),
+      repoCacheProvider.overrideWithValue(RepoCache(baseDir: _tmpCacheDir)),
     ],
     child: MaterialApp(home: child),
   );
 }
 
 void main() {
+  setUp(() {
+    _tmpCacheDir = Directory.systemTemp.createTempSync('gh_cache_test');
+  });
+  tearDown(() {
+    if (_tmpCacheDir.existsSync()) {
+      _tmpCacheDir.deleteSync(recursive: true);
+    }
+  });
+
   group('仓库列表页', () {
     testWidgets('加载并渲染仓库列表', (tester) async {
       await tester.pumpWidget(_wrap(const RepoListPage()));

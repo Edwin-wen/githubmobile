@@ -175,6 +175,26 @@ class RepoTree {
       );
 }
 
+extension RepoTreeJson on RepoTree {
+  /// 只保留渲染目录树必需的信息（path/type/size/sha），体积更小。
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'sha': sha,
+        'truncated': truncated,
+        'tree': entries
+            .map((e) => <String, dynamic>{
+                  'path': e.path,
+                  'type': switch (e.type) {
+                    TreeEntryType.dir => 'tree',
+                    TreeEntryType.submodule => 'commit',
+                    _ => 'blob',
+                  },
+                  'size': e.size,
+                  'sha': e.sha,
+                })
+            .toList(growable: false),
+      };
+}
+
 class FileContent {
   const FileContent({
     required this.path,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../shared/widgets/offline_banner.dart';
 import '../viewer/file_viewer.dart';
 import 'browser_controller.dart';
 import 'tree_index.dart';
@@ -110,17 +111,31 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                     ],
                     Expanded(
                       child: state.openFilePath != null
-                          ? _FilePane(
-                              state: state,
-                              owner: widget.owner,
-                              repo: widget.repo,
-                              onClose: ctrl.closeFile,
+                          ? Column(
+                              children: <Widget>[
+                                if (state.offline) const OfflineBanner(),
+                                Expanded(
+                                  child: _FilePane(
+                                    state: state,
+                                    owner: widget.owner,
+                                    repo: widget.repo,
+                                    onClose: ctrl.closeFile,
+                                  ),
+                                ),
+                              ],
                             )
-                          : _DirPane(
-                              state: state,
-                              onOpenDir: ctrl.openDir,
-                              onOpenFile: ctrl.openFile,
-                              onGoUp: ctrl.goUp,
+                          : Column(
+                              children: <Widget>[
+                                if (state.offline) const OfflineBanner(),
+                                Expanded(
+                                  child: _DirPane(
+                                    state: state,
+                                    onOpenDir: ctrl.openDir,
+                                    onOpenFile: ctrl.openFile,
+                                    onGoUp: ctrl.goUp,
+                                  ),
+                                ),
+                              ],
                             ),
                     ),
                   ],
