@@ -305,7 +305,10 @@ class _TreeRow extends StatelessWidget {
   }
 }
 
-/// 超大仓库使用的扁平列表（只展示目录，避免渲染数万行）。
+/// 超大仓库使用的降级列表。
+///
+/// 层级递归在数万节点下会明显拖慢首帧，这里改为「只列当前目录的直接子项」，
+/// 并显示完整相对路径，既保证性能也不丢上下文。
 class _FlatTreeList extends StatelessWidget {
   const _FlatTreeList({
     required this.index,
@@ -324,79 +327,88 @@ class _FlatTreeList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // 只列出目录 + 当前目录下的文件，节点数可控
-    final dirs = index.byPath.values.where((n) => n.isDir).toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    final currentFiles = index.childrenOf(currentDir).where((n) => n.isFile);
+    final children = index.childrenOf(currentDir);
 
     return ListView(
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
           child: Text(
-            '该仓库节点较多（${index.flatCount}），已切换为扁平目录列表',
+            '该仓库共 ${index.flatCount} 个节点，已切换为「仅当前目录」模式',
             style: theme.textTheme.labelSmall
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
         const Divider(height: 0.6),
-        for (final dir in dirs.take(2000))
+        if (currentDir.isNotEmpty)
           InkWell(
-            onTap: () => onSelectDir(dir.path),
+            onTap: () => onSelectDir(_parentOf(currentDir)),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               child: Row(
                 children: <Widget>[
-                  const Icon(Icons.folder_outlined, size: 14),
-                  const SizedBox(width: 6),
+                  const Icon(Icons.arrow_upward, size: 14),
+                  const SizedBox(width: 8),
+                  Text('返回上级', style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
+        if (children.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              '空目录',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
+        for (final node in children)
+          InkWell(
+            onTap: () => node.isDir
+                ? onSelectDir(node.path)
+                : onSelectFile(node.path),
+            child: Container(
+              color: (node.path == openFilePath ||
+                      node.path == currentDir)
+                  ? theme.colorScheme.primary.withValues(alpha: 0.08)
+                  : Colors.transparent,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    node.isDir ? Icons.folder_outlined : Icons.description_outlined,
+                    size: 15,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      dir.path,
+                      node.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: dir.path == currentDir
+                        fontSize: 13,
+                        fontWeight: node.path == openFilePath
                             ? FontWeight.w600
                             : FontWeight.normal,
                       ),
                     ),
                   ),
+                  if (node.isDir)
+                    Icon(Icons.chevron_right,
+                        size: 14, color: theme.colorScheme.onSurfaceVariant),
                 ],
               ),
             ),
           ),
-        if (currentFiles.isNotEmpty) ...<Widget>[
-          const Divider(height: 12),
-          for (final f in currentFiles)
-            InkWell(
-              onTap: () => onSelectFile(f.path),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                child: Row(
-                  children: <Widget>[
-                    const Icon(Icons.insert_drive_file_outlined, size: 14),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        f.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: f.path == openFilePath
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
       ],
     );
+  }
+
+  static String _parentOf(String path) {
+    final i = path.lastIndexOf('/');
+    return i <= 0 ? '' : path.substring(0, i);
   }
 }

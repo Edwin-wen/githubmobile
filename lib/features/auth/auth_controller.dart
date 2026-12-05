@@ -43,7 +43,9 @@ class AuthNotifier extends ChangeNotifier {
         _rateLimit = rateLimit,
         _state = const AuthUnknown() {
     _dio = buildDio(
-      tokenProvider: () => _currentAuth?.accessToken,
+      // 注意：PAT 首次登录时 _currentAuth 还没建立，必须同时看 _tokenOverride，
+      // 否则首个 /user 请求不带 Authorization，会被当成匿名请求撞限流。
+      tokenProvider: () => _currentAuth?.accessToken ?? _tokenOverride,
       onUnauthorized: _handleUnauthorized,
       rateLimit: rateLimit,
     );

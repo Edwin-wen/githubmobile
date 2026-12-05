@@ -57,6 +57,12 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
     final width = MediaQuery.sizeOf(context).width;
     final twoPane = width >= 720;
 
+    // Drawer 不是一个路由，必须显式 closeDrawer()；
+    // 早期用 Navigator.maybePop() 会导致选中目录后抽屉不关闭（甚至误弹出页面）。
+    void closeDrawerIfNeeded() {
+      if (!twoPane) _scaffoldKey.currentState?.closeDrawer();
+    }
+
     final sidebar = state.tree == null
         ? const SizedBox.shrink()
         : RepoTreeSidebar(
@@ -65,13 +71,13 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
             openFilePath: state.openFilePath,
             onSelectDir: (path) {
               ctrl.openDir(path);
-              if (!twoPane) Navigator.of(context).maybePop();
+              closeDrawerIfNeeded();
             },
             onSelectFile: (path) {
               ctrl.openFile(path);
-              if (!twoPane) Navigator.of(context).maybePop();
+              closeDrawerIfNeeded();
             },
-            onClose: twoPane ? null : null,
+            onClose: twoPane ? null : closeDrawerIfNeeded,
           );
 
     return Scaffold(
@@ -356,9 +362,7 @@ class _DirPane extends StatelessWidget {
       );
     }
 
-    return RefreshIndicator(
-      onRefresh: () async {},
-      child: ListView.separated(
+    return ListView.separated(
         itemCount: children.length + (state.currentDir.isEmpty ? 0 : 1),
         separatorBuilder: (_, _) => const Divider(height: 0.6, indent: 46),
         itemBuilder: (context, index) {
@@ -376,7 +380,6 @@ class _DirPane extends StatelessWidget {
             onTap: () => node.isDir ? onOpenDir(node.path) : onOpenFile(node.path),
           );
         },
-      ),
     );
   }
 }

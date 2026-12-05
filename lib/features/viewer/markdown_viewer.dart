@@ -36,8 +36,11 @@ class MarkdownViewer extends StatelessWidget {
       data: markdown,
       selectable: true,
       styleSheet: _styleSheet(context, isDark),
+      // 注意：必须接管 `pre` 而不是 `code`。
+      // `code` 同时用于围栏代码块与行内代码，把它注册成 block 会污染块队列，
+      // 表现为 "Bad state: Too many elements"（实测于含行内代码/表格的文档）。
       builders: <String, MarkdownElementBuilder>{
-        'code': _CodeBlockBuilder(
+        'pre': _CodeBlockBuilder(
           isDark: isDark,
           owner: owner,
           repo: repo,
@@ -167,41 +170,24 @@ class _CodeBlockBuilder extends MarkdownElementBuilder {
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
   ) {
-    // flutter_markdown_plus 处理围栏代码块时会先访问 pre 再访问 code。
-    // 这里用 textContent 兼容两种结构：children 可能是 Text 也可能是 Element。
-    var code = (element.textContent as String?) ?? '';
-    if (code.isEmpty) {
-      final children = element.children as List<dynamic>? ?? const <dynamic>[];
-      if (children.isEmpty) return null;
-      code = (children.first.textContent as String?) ?? '';
-    }
-    if (code.isEmpty) return null;
+    // 块内结构为 <pre><code class="language-xxx">正文</code></pre>，
+    // 因此正文取 pre 的 textContent，语言名取自内层 code 的 class。
+    final code = (element.textContent as String?) ?? '';
+    if (code.trim().isEmpty) return null;
 
-    // 从 class="language-xxx" 提取语言（可能挂在 <code> 或 <pre> 上）
     String? language;
-    Map<String, String>? attrs;
     try {
-      attrs = element.attributes as Map<String, String>?;
-    } catch (_) {
-      attrs = null;
-    }
-    if (attrs == null) {
       final children = element.children as List<dynamic>? ?? const <dynamic>[];
       for (final child in children) {
-        try {
-          final a = child.attributes as Map<String, String>?;
-          if (a != null) {
-            attrs = a;
-            break;
-          }
-        } catch (_) {
-          // 该子节点没有 attributes（例如 md.Text）
+        final attrs = (child.attributes as Map<String, String>?);
+        final cls = attrs?['class'];
+        if (cls != null && cls.startsWith('language-')) {
+          language = cls.substring('language-'.length).toLowerCase();
+          break;
         }
       }
-    }
-    final cls = attrs?['class'];
-    if (cls != null && cls.startsWith('language-')) {
-      language = cls.substring('language-'.length).toLowerCase();
+    } catch (_) {
+      // 结构异常时按无语言处理，不影响阅读
     }
 
     // Mermaid 分支
