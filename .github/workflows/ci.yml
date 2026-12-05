@@ -175,12 +175,21 @@ jobs:
               --build-number "${{ github.run_number }}" \
               --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
 
+      # 真机包没有证书装不了，另外产一个模拟器包，方便任何人本地冒烟
+      - name: 构建模拟器包
+        run: |
+          bash scripts/ci_run.sh "构建 iOS 模拟器" \
+            flutter build ios --simulator --debug \
+              --build-name "${{ steps.ver.outputs.name }}" \
+              --build-number "${{ github.run_number }}" \
+              --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
+
       - name: 打包
         run: |
+          set -euo pipefail
           mkdir -p dist/ios
-          cd build/ios/iphoneos
-          zip -qry "$GITHUB_WORKSPACE/dist/ios/Runner-unsigned.zip" Runner.app
-          cd "$GITHUB_WORKSPACE"
+          ( cd build/ios/iphoneos && zip -qry "$GITHUB_WORKSPACE/dist/ios/Runner-device-unsigned.zip" Runner.app )
+          ( cd build/ios/iphonesimulator && zip -qry "$GITHUB_WORKSPACE/dist/ios/Runner-simulator.zip" Runner.app )
           ls -lh dist/ios
 
       - uses: actions/upload-artifact@v4
