@@ -152,6 +152,8 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                                     owner: widget.owner,
                                     repo: widget.repo,
                                     onClose: ctrl.closeFile,
+                                    onRetry: () => ctrl.openFile(
+                                        state.openFilePath ?? ''),
                                   ),
                                 ),
                               ],
@@ -167,6 +169,7 @@ class _RepoBrowserPageState extends ConsumerState<RepoBrowserPage> {
                                     onOpenDir: ctrl.openDir,
                                     onOpenFile: ctrl.openFile,
                                     onGoUp: ctrl.goUp,
+                                    onReload: ctrl.load,
                                   ),
                                 ),
                               ],
@@ -409,6 +412,7 @@ class _DirPane extends StatelessWidget {
     required this.onOpenDir,
     required this.onOpenFile,
     required this.onGoUp,
+    required this.onReload,
   });
 
   final BrowserState state;
@@ -417,6 +421,7 @@ class _DirPane extends StatelessWidget {
   final ValueChanged<String> onOpenDir;
   final ValueChanged<String> onOpenFile;
   final VoidCallback onGoUp;
+  final Future<void> Function() onReload;
 
   @override
   Widget build(BuildContext context) {
@@ -443,7 +448,10 @@ class _DirPane extends StatelessWidget {
       );
     }
 
-    return ListView.separated(
+    return RefreshIndicator(
+      onRefresh: onReload,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
         itemCount: children.length + (state.currentDir.isEmpty ? 0 : 1),
         separatorBuilder: (_, _) => const Divider(height: 0.6, indent: 46),
         itemBuilder: (context, index) {
@@ -470,6 +478,7 @@ class _DirPane extends StatelessWidget {
             ),
           );
         },
+      ),
     );
   }
 }
@@ -551,6 +560,7 @@ class _FilePane extends StatelessWidget {
     required this.owner,
     required this.repo,
     required this.onClose,
+    required this.onRetry,
   });
 
   final BrowserState state;
@@ -558,13 +568,16 @@ class _FilePane extends StatelessWidget {
   final String repo;
   final VoidCallback onClose;
 
+  /// 重新拉取当前文件（之前误传成 onClose，点「重试」会直接关掉文件页）。
+  final VoidCallback onRetry;
+
   @override
   Widget build(BuildContext context) {
     if (state.fileLoading) {
       return const Center(child: CircularProgressIndicator());
     }
     if (state.fileError != null) {
-      return _ErrorPane(message: state.fileError!, onRetry: onClose);
+      return _ErrorPane(message: state.fileError!, onRetry: onRetry);
     }
     final file = state.file;
     if (file == null) return const SizedBox.shrink();
