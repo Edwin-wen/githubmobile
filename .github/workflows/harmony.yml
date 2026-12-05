@@ -42,6 +42,7 @@ jobs:
         uses: ./.github/actions/setup-flutter-ohos
         with:
           path: ${{ inputs.flutter_sdk }}
+          tarball: ${{ vars.FLUTTER_OHOS_TARBALL }}
 
       - name: 检查鸿蒙工具链
         run: |

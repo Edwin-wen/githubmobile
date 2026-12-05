@@ -27,8 +27,9 @@ runs:
         [ -z "$target" ] && target="$HOME/flutter-ohos"
         echo "sdk=$target" >> "$GITHUB_OUTPUT"
 
+        # 注意：composite action 里不能使用 vars 上下文（模板校验会直接失败），
+        # 需要覆盖地址时由调用方通过 inputs.tarball 传进来。
         url="${{ inputs.tarball }}"
-        [ -z "$url" ] && url="${{ vars.FLUTTER_OHOS_TARBALL }}"
         [ -z "$url" ] && url="https://github.com/${{ github.repository }}/releases/download/sdk-3.44.9-ohos/flutter-ohos-3.44.9-ohos-1.0.0.tar.gz"
         echo "url=$url" >> "$GITHUB_OUTPUT"
 
