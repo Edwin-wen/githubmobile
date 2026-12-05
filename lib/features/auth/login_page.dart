@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/app_config.dart';
 import '../../core/network/api_exception.dart';
 import 'auth_controller.dart';
 import 'device_flow.dart';
@@ -24,6 +23,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   bool _busy = false;
   String? _topError;
 
+  bool get _hasClientId => ref.read(githubClientIdProvider).isNotEmpty;
+
   @override
   void dispose() {
     _client?.dispose();
@@ -38,7 +39,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     });
 
     final auth = ref.read(authControllerProvider);
-    final client = DeviceFlowClient();
+    final client = ref.read(deviceFlowClientFactoryProvider)();
     _client = client;
 
     try {
@@ -187,10 +188,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         },
                       ),
                     FilledButton.icon(
-                      onPressed:
-                          _busy || AppConfig.githubClientId.isEmpty
-                              ? null
-                              : _startDeviceFlow,
+                      onPressed: _busy || !_hasClientId ? null : _startDeviceFlow,
                       icon: _busy
                           ? const SizedBox(
                               width: 16,
@@ -200,7 +198,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           : const Icon(Icons.login, size: 18),
                       label: const Text('使用 GitHub 登录'),
                     ),
-                    if (AppConfig.githubClientId.isEmpty) ...<Widget>[
+                    if (!_hasClientId) ...<Widget>[
                       const SizedBox(height: 10),
                       _HintCard(
                         text: '尚未配置 OAuth App 的 client_id。\n'

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_config.dart';
 import '../../core/models.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/github_api.dart';
@@ -48,10 +49,12 @@ class AuthNotifier extends ChangeNotifier {
     required SecureTokenStore store,
     required AppPrefs prefs,
     required RateLimitInterceptor rateLimit,
+    // 仅测试用：直接指定初始状态，避免依赖安全存储/网络
+    AuthState? initialState,
   })  : _store = store,
         _prefs = prefs,
         _rateLimit = rateLimit,
-        _state = const AuthUnknown() {
+        _state = initialState ?? const AuthUnknown() {
     _dio = buildDio(
       // 注意：PAT 首次登录时 _currentAuth 还没建立，必须同时看 _tokenOverride，
       // 否则首个 /user 请求不带 Authorization，会被当成匿名请求撞限流。
@@ -240,6 +243,15 @@ final currentApiProvider = Provider<GithubApi>(
 final rateLimitProvider = Provider<RateLimitSnapshot>(
   (ref) => ref.watch(authControllerProvider).rateLimit,
 );
+
+/// OAuth App 的 client_id。默认取编译期 --dart-define，
+/// 抽成 provider 便于测试与后续在设置页里覆盖。
+final githubClientIdProvider = Provider<String>((ref) => AppConfig.githubClientId);
+
+/// 设备码客户端的工厂。默认直连 GitHub；测试可覆盖为假实现，
+/// 这样登录 UI 的分支（等待、拒绝、过期）才能被真正执行到。
+final deviceFlowClientFactoryProvider =
+    Provider<DeviceFlowClient Function()>((ref) => DeviceFlowClient.new);
 
 /// 主题模式（系统/浅色/深色）。
 ///
