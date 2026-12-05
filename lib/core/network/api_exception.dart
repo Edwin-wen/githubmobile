@@ -24,8 +24,7 @@ class RateLimitException extends GhException {
   /// 限流解除时间（UTC）。
   final DateTime? resetAt;
 
-  Duration? get retryAfter =>
-      resetAt == null ? null : resetAt!.difference(DateTime.now().toUtc());
+  Duration? get retryAfter => resetAt?.difference(DateTime.now().toUtc());
 }
 
 class NotFoundException extends GhException {
@@ -49,8 +48,8 @@ GhException mapError(Object error) {
   final data = error.response?.data;
 
   String? serverMessage;
-  if (data is Map && data['message'] is String) {
-    serverMessage = data['message'] as String;
+  if (data is Map) {
+    serverMessage = data['message'] as String?;
   }
 
   // 限流：403 + message 含 rate limit，或 429

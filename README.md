@@ -60,3 +60,9 @@ flutter pub deps | grep -E "material_ui|cupertino_ui"
 ```bash
 flutter test        # 13 个用例：树构建、类型识别、列表/浏览/渲染器
 ```
+
+## 界面
+
+| 登录（Android） | Mermaid 内联 | Mermaid 全屏缩放 | 登录（iOS） |
+|---|---|---|---|
+| ![login](docs/screenshots/01-login-android.png) | ![inline](docs/screenshots/02-mermaid-inline.png) | ![full](docs/screenshots/03-mermaid-fullscreen.png) | ![ios](docs/screenshots/04-login-ios.png) |

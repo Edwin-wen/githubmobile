@@ -32,6 +32,8 @@ class AuthSignedIn extends AuthState {
 
 /// 认证控制器：负责 token 生命周期与账号态。
 class AuthNotifier extends ChangeNotifier {
+  // 命名参数无法用私有字段 (this._store) 直接初始化，这里保留显式赋值。
+  // ignore_for_file: prefer_initializing_formals
   AuthNotifier({
     required SecureTokenStore store,
     required AppPrefs prefs,

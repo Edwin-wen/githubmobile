@@ -99,11 +99,11 @@ class FakeGithubApi extends GithubApi {
 
 A demo **README** with `code`.
 
-\`\`\`dart
+```dart
 void main() {
   print('hi');
 }
-\`\`\`
+```
 ''',
         );
       case 'lib/main.dart':

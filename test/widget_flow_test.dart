@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:githubmobile/core/models.dart';
 import 'package:githubmobile/features/auth/auth_controller.dart';
-import 'package:githubmobile/features/browser/browser_controller.dart';
 import 'package:githubmobile/features/browser/repo_browser_page.dart';
 import 'package:githubmobile/features/repos/repo_list_page.dart';
 import 'package:githubmobile/features/viewer/code_highlighter.dart';

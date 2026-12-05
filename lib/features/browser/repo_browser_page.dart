@@ -360,7 +360,7 @@ class _DirPane extends StatelessWidget {
       onRefresh: () async {},
       child: ListView.separated(
         itemCount: children.length + (state.currentDir.isEmpty ? 0 : 1),
-        separatorBuilder: (_, __) => const Divider(height: 0.6, indent: 46),
+        separatorBuilder: (_, _) => const Divider(height: 0.6, indent: 46),
         itemBuilder: (context, index) {
           if (state.currentDir.isNotEmpty && index == 0) {
             return ListTile(
@@ -435,7 +435,7 @@ class _EntryRow extends StatelessWidget {
 
   static String _sizeLabel(int bytes) {
     if (bytes <= 0) return '';
-    if (bytes < 1024) return '${bytes} B';
+    if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
   }

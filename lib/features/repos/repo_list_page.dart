@@ -286,7 +286,7 @@ class _RepoListPageState extends ConsumerState<RepoListPage> {
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
       itemCount: visible.length + (state.hasMore ? 1 : 0),
-      separatorBuilder: (_, __) => const Divider(height: 0.6, indent: 56),
+      separatorBuilder: (_, _) => const Divider(height: 0.6, indent: 56),
       itemBuilder: (context, index) {
         if (index >= visible.length) {
           return const Padding(
@@ -435,7 +435,7 @@ class _FilterBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         itemCount: RepoFilter.values.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
           final f = RepoFilter.values[i];
           final selected = f == current;
@@ -477,7 +477,7 @@ class _Avatar extends StatelessWidget {
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => CircleAvatar(
+        errorBuilder: (_, _, _) => CircleAvatar(
           radius: size / 2,
           backgroundColor: theme.colorScheme.surfaceContainerHighest,
           child: Icon(Icons.person, size: size * 0.6),

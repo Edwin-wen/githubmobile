@@ -107,9 +107,9 @@ class DeviceFlowClient {
 
     Future<void> tick() async {
       if (_cancelled) {
-        if (!completer.isCompleted) completer.completeError(
-          StateError('已取消'),
-        );
+        if (!completer.isCompleted) {
+          completer.completeError(StateError('已取消'));
+        }
         return;
       }
       if (DateTime.now().isAfter(deadline)) {
