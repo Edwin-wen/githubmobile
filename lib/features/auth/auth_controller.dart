@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models.dart';
@@ -240,6 +240,33 @@ final currentApiProvider = Provider<GithubApi>(
 final rateLimitProvider = Provider<RateLimitSnapshot>(
   (ref) => ref.watch(authControllerProvider).rateLimit,
 );
+
+/// 主题模式（系统/浅色/深色）。
+///
+/// 关键：不能直接改 AppPrefs 再指望 UI 重建——AppPrefs 是普通对象、不会通知。
+/// 这里用 Notifier 持有状态，写入时同时落盘。
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() {
+    final prefs = ref.watch(appPrefsProvider);
+    // 偏好是惰性加载的：先用同步可见的值，就绪后再校正一次
+    unawaited(prefs.ready.then((_) {
+      if (!ref.mounted) return;
+      final saved = ThemeMode.values[prefs.themeModeIndex.clamp(0, 2)];
+      if (state != saved) state = saved;
+    }));
+    return ThemeMode.values[prefs.themeModeIndex.clamp(0, 2)];
+  }
+
+  Future<void> set(ThemeMode mode) async {
+    if (state == mode) return;
+    state = mode;
+    await ref.read(appPrefsProvider).setThemeModeIndex(mode.index);
+  }
+}
+
+final themeModeProvider =
+    NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
 
 /// 当前 access token（渲染层取图用）。测试里可单独覆盖。
 final authTokenProvider = Provider<String?>(

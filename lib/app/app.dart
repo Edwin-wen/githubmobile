@@ -16,15 +16,14 @@ class _GithubMobileAppState extends ConsumerState<GithubMobileApp> {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
-    final prefs = ref.watch(appPrefsProvider);
-    final themeIndex = prefs.themeModeIndex;
+    final themeMode = ref.watch(themeModeProvider);
 
     return MaterialApp.router(
       title: 'GitHub Mobile',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.values[themeIndex.clamp(0, 2)],
+      themeMode: themeMode,
       routerConfig: router,
     );
   }

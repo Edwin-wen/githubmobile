@@ -10,7 +10,7 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final user = ref.watch(currentUserProvider);
-    final prefs = ref.watch(appPrefsProvider);
+    final themeMode = ref.watch(themeModeProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
@@ -78,15 +78,9 @@ class SettingsPage extends ConsumerWidget {
                   icon: Icon(Icons.dark_mode, size: 16),
                 ),
               ],
-              selected: <ThemeMode>{
-                ThemeMode.values[prefs.themeModeIndex.clamp(0, 2)]
-              },
-              onSelectionChanged: (s) async {
-                await prefs.setThemeModeIndex(s.first.index);
-                if (!context.mounted) return;
-                // 触发重建
-                (context as Element).markNeedsBuild();
-              },
+              selected: <ThemeMode>{themeMode},
+              onSelectionChanged: (selection) =>
+                  ref.read(themeModeProvider.notifier).set(selection.first),
             ),
           ),
           const Divider(height: 24),
