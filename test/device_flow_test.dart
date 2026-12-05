@@ -57,7 +57,7 @@ String _tokenJson({
       'access_token': access,
       'token_type': 'bearer',
       'scope': 'repo,read:user',
-      if (refresh != null) 'refresh_token': refresh,
+      'refresh_token': ?refresh,
       'expires_in': expiresIn,
       'refresh_token_expires_in': 15897600,
     });
