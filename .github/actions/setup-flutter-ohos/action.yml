@@ -1,6 +1,9 @@
 name: Setup Flutter (CPF-Flutter HarmonyOS fork)
 description: 获取鸿蒙版 Flutter SDK（优先用 GitHub Release 预打包产物，失败再回源克隆）
 
+# 说明：composite action 里**不能**使用 vars 上下文（会导致模板校验失败），
+# 需要自定义下载地址时，由调用方通过 inputs.tarball 传入。
+
 inputs:
   tag:
     description: CPF-Flutter 的 tag（形如 3.44.9+ohos-1.0.0）
@@ -24,14 +27,16 @@ runs:
       run: |
         set -euo pipefail
         target="${{ inputs.path }}"
-        [ -z "$target" ] && target="$HOME/flutter-ohos"
-        echo "sdk=$target" >> "$GITHUB_OUTPUT"
-
-        # 注意：composite action 里不能使用 vars 上下文（模板校验会直接失败），
-        # 需要覆盖地址时由调用方通过 inputs.tarball 传进来。
+        if [ -z "$target" ]; then
+          target="$HOME/flutter-ohos"
+        fi
         url="${{ inputs.tarball }}"
-        [ -z "$url" ] && url="https://github.com/${{ github.repository }}/releases/download/sdk-3.44.9-ohos/flutter-ohos-3.44.9-ohos-1.0.0.tar.gz"
+        if [ -z "$url" ]; then
+          url="https://github.com/${{ github.repository }}/releases/download/sdk-3.44.9-ohos/flutter-ohos-3.44.9-ohos-1.0.0.tar.gz"
+        fi
+        echo "sdk=$target" >> "$GITHUB_OUTPUT"
         echo "url=$url" >> "$GITHUB_OUTPUT"
+        echo "::notice title=SDK 路径::dir=$target"
 
     - name: 缓存 SDK
       uses: actions/cache@v4
@@ -50,55 +55,56 @@ runs:
         set -uo pipefail
         LOG=/tmp/flutter-sdk-setup.log
         : > "$LOG"
-        # 统一把命令输出同时打到日志与 job 日志里
-        run() { "$@" 2>&1 | tee -a "$LOG"; return "${PIPESTATUS[0]}"; }
+        run() { "$@" >>"$LOG" 2>&1; return $?; }
 
         if [ -x "$SDK/bin/flutter" ]; then
-          echo "命中缓存：$SDK" | tee -a "$LOG"
+          echo "::notice title=SDK 就绪::命中缓存 $SDK"
           echo "source=cache" >> "$GITHUB_OUTPUT"
           exit 0
         fi
 
         mkdir -p "$(dirname "$SDK")"
 
-        # 方案 A：GitHub Release 里的预打包 SDK（runner 访问最稳）
-        if [ -n "$TARBALL" ]; then
-          echo "== 尝试下载预打包 SDK：$TARBALL" | tee -a "$LOG"
-          if run curl -fL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 900 \
-                 -o /tmp/flutter-ohos.tgz "$TARBALL"; then
-            echo "== 解压" | tee -a "$LOG"
-            if run tar -xzf /tmp/flutter-ohos.tgz -C "$(dirname "$SDK")" && [ -x "$SDK/bin/flutter" ]; then
+        # 方案 A：GitHub Release 预打包产物
+        echo "::notice title=下载 SDK::开始下载 $TARBALL"
+        if run curl -fL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 1200 \
+               -o /tmp/flutter-ohos.tgz "$TARBALL"; then
+          sz=$(wc -c < /tmp/flutter-ohos.tgz | tr -d ' ')
+          echo "::notice title=下载完成::${sz} bytes"
+          if run tar -xzf /tmp/flutter-ohos.tgz -C "$(dirname "$SDK")"; then
+            if [ -x "$SDK/bin/flutter" ]; then
+              echo "::notice title=SDK 就绪::已从 release 资产解压"
               echo "source=tarball" >> "$GITHUB_OUTPUT"
-              echo "预打包 SDK 安装完成" | tee -a "$LOG"
               rm -f /tmp/flutter-ohos.tgz
               exit 0
             fi
-            echo "!! 解压异常，回退到 git clone" | tee -a "$LOG"
+            echo "::warning title=解压结果异常::未找到 $SDK/bin/flutter"
           else
-            echo "!! 下载失败，回退到 git clone" | tee -a "$LOG"
+            echo "::warning title=解压失败::回退到 git clone"
           fi
-          rm -f /tmp/flutter-ohos.tgz
+        else
+          echo "::warning title=下载失败::回退到 git clone，日志末尾：$(tail -3 "$LOG" | tr '\n' ' ')"
         fi
+        rm -f /tmp/flutter-ohos.tgz
 
-        # 方案 B：gitcode / atomgit 克隆（国内快，境外可能不可达）
+        # 方案 B：gitcode / atomgit 克隆
         export GIT_HTTP_LOW_SPEED_LIMIT=1000
         export GIT_HTTP_LOW_SPEED_TIME=60
         for repo in https://gitcode.com/CPF-Flutter/flutter_flutter.git \
                     https://atomgit.com/CPF-Flutter/flutter_flutter.git; do
-          echo "== 尝试克隆：$repo" | tee -a "$LOG"
+          echo "::notice title=尝试克隆::$repo"
           rm -rf "$SDK"
           if run timeout 900 git clone --depth 1 --branch "$TAG" "$repo" "$SDK"; then
+            echo "::notice title=SDK 就绪::已从 $repo 克隆"
             echo "source=git" >> "$GITHUB_OUTPUT"
-            echo "克隆完成：$repo" | tee -a "$LOG"
             exit 0
           fi
-          echo "!! 克隆失败：$repo" | tee -a "$LOG"
+          echo "::warning title=克隆失败::$repo → $(tail -3 "$LOG" | tr '\n' ' ')"
         done
 
-        echo "::error title=Flutter SDK 获取失败::预打包下载与 git 克隆都失败，日志见 job summary"
+        echo "::error title=Flutter SDK 获取失败::预打包下载与 git 克隆都失败"
         {
           echo "### Flutter SDK 获取失败"
-          echo ""
           echo '```'
           tail -40 "$LOG"
           echo '```'
@@ -119,21 +125,20 @@ runs:
       run: |
         set -uo pipefail
         LOG=/tmp/flutter-warmup.log
-        ok=0
+        : > "$LOG"
         for i in 1 2 3; do
-          echo "== flutter --version（第 $i 次）"
-          if flutter --version 2>&1 | tee -a "$LOG"; then ok=1; break; fi
+          if flutter --version >>"$LOG" 2>&1; then
+            echo "::notice title=Flutter 就绪::$(tail -2 "$LOG" | tr '\n' ' ')"
+            exit 0
+          fi
+          echo "::warning title=预热失败::第 $i 次，末尾：$(tail -3 "$LOG" | tr '\n' ' ')"
           sleep 15
         done
-        if [ "$ok" != "1" ]; then
-          {
-            echo "::error title=Flutter 预热失败::无法下载 Dart SDK/引擎产物"
-            echo "### Flutter 预热失败"
-            echo '```'
-            tail -40 "$LOG"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
-        fi
-        grp=$(id -g)
-        sudo chown -R "$(id -u):$grp" "${{ steps.paths.outputs.sdk }}" 2>/dev/null || true
+        echo "::error title=Flutter 预热失败::无法下载 Dart SDK/引擎产物"
+        {
+          echo "### Flutter 预热失败"
+          echo '```'
+          tail -40 "$LOG"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit 1
