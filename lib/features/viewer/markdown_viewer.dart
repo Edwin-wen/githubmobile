@@ -282,12 +282,16 @@ class _HighlightedCodeBlock extends StatelessWidget {
       color: isDark ? const Color(0xFFE6EDF3) : const Color(0xFF1F2328),
     );
 
-    final span = codeHighlighter.highlight(
-      code.endsWith('\n') ? code.substring(0, code.length - 1) : code,
-      language: language,
-      isDark: isDark,
-      baseStyle: base,
-    );
+    final body = code.endsWith('\n') ? code.substring(0, code.length - 1) : code;
+    // 与代码查看器同一阈值：超大代码块直接纯文本，避免卡住文档滚动
+    final span = codeHighlighter.shouldHighlight(body.length)
+        ? codeHighlighter.highlight(
+            body,
+            language: language,
+            isDark: isDark,
+            baseStyle: base,
+          )
+        : TextSpan(text: body, style: base);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),

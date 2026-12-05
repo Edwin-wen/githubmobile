@@ -26,7 +26,11 @@ class AppConfig {
   static const int maxInlineFileBytes = 1024 * 1024; // 1MB
 
   /// 超过该大小不再尝试语法高亮。
-  static const int maxHighlightBytes = 512 * 1024;
+  ///
+  /// 实测（Mac，re_highlight 0.0.3）：高亮耗时近似二次增长——
+  /// 32KB≈92ms、48KB≈128ms、64KB≈216ms、96KB≈444ms、128KB≈1030ms、256KB≈19s。
+  /// 手机上还要慢数倍，因此把上限压到 48KB：超过就降级为纯文本，宁可没颜色也不能卡死。
+  static const int maxHighlightBytes = 48 * 1024;
 
   /// 目录树节点数超过该值时切换到扁平虚拟列表。
   static const int flatTreeThreshold = 3000;

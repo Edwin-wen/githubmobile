@@ -56,6 +56,8 @@ class _CodeViewerState extends State<CodeViewer> {
 
   void _resetScale() => setState(() => _scale = 1.0);
 
+  String _kb(int bytes) => '${(bytes / 1024).round()} KB';
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -65,19 +67,34 @@ class _CodeViewerState extends State<CodeViewer> {
     final fontSize = AppTheme.mono.fontSize! * _scale;
     final baseStyle = AppTheme.mono.copyWith(fontSize: fontSize);
 
-    // 高亮可能较慢，用 selectable 文本承载
-    final span = codeHighlighter.highlight(
-      widget.code,
-      language: language,
-      isDark: isDark,
-      baseStyle: baseStyle,
-    );
+    // 高亮是同步且近似二次复杂度的操作（见 AppConfig.maxHighlightBytes 的实测数据），
+    // 大文件必须降级为纯文本，否则会卡死 UI。
+    final allowHighlight = codeHighlighter.shouldHighlight(widget.code.length);
+    final span = allowHighlight
+        ? codeHighlighter.highlight(
+            widget.code,
+            language: language,
+            isDark: isDark,
+            baseStyle: baseStyle,
+          )
+        : TextSpan(text: widget.code, style: baseStyle);
 
     final lines = widget.code.split('\n');
     final gutterText = List<String>.generate(lines.length, (i) => '${i + 1}');
 
     return Column(
       children: <Widget>[
+        if (!allowHighlight && language != null)
+          Container(
+            width: double.infinity,
+            color: theme.colorScheme.surfaceContainerHighest,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(
+              '文件较大（${_kb(widget.code.length)}），已关闭语法高亮',
+              style: theme.textTheme.labelSmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
         Expanded(
           child: GestureDetector(
             onScaleStart: _onScaleStart,

@@ -27,6 +27,7 @@ import 'package:re_highlight/languages/swift.dart';
 import 'package:re_highlight/languages/typescript.dart';
 import 'package:re_highlight/languages/xml.dart';
 import 'package:re_highlight/languages/yaml.dart';
+import '../../core/app_config.dart';
 import 'package:re_highlight/re_highlight.dart';
 import 'package:re_highlight/styles/github-dark.dart';
 import 'package:re_highlight/styles/github.dart';
@@ -146,6 +147,10 @@ class CodeHighlighter {
     if (byName != null) return byName;
     return _extToLang[ext.toLowerCase()];
   }
+
+  /// 该体量是否值得高亮（超过阈值降级纯文本，避免 UI 线程卡死）。
+  bool shouldHighlight(int byteLength) =>
+      byteLength > 0 && byteLength <= AppConfig.maxHighlightBytes;
 
   /// 是否支持该文件的高亮。
   bool supports(String fileName, String ext) =>
