@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # master 是仓库当前默认分支；main 是新约定的主分支，两者都监听
+    branches: [main, master]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
