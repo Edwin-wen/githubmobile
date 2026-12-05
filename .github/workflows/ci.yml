@@ -41,13 +41,13 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: 依赖
-        run: flutter pub get
+        run: bash scripts/ci_run.sh "依赖安装" flutter pub get
 
       - name: 静态分析
-        run: flutter analyze --no-fatal-infos
+        run: bash scripts/ci_run.sh "静态分析" flutter analyze --no-fatal-infos
 
       - name: 单元 / Widget 测试
-        run: flutter test --reporter expanded
+        run: bash scripts/ci_run.sh "单元测试" flutter test --reporter expanded
 
   # ------------------------------------------------------------------- Android
   android:
@@ -78,7 +78,7 @@ jobs:
           restore-keys: android-${{ runner.os }}-
 
       - name: 依赖
-        run: flutter pub get
+        run: bash scripts/ci_run.sh "依赖安装" flutter pub get
 
       - name: 计算版本号
         id: ver
@@ -93,10 +93,11 @@ jobs:
       # 模板默认用 debug 签名，产物可直接安装到真机做冒烟测试
       - name: 构建 release APK（按 ABI 拆分）
         run: |
-          flutter build apk --release --split-per-abi \
-            --build-name "${{ steps.ver.outputs.name }}" \
-            --build-number "${{ github.run_number }}" \
-            --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
+          bash scripts/ci_run.sh "构建 APK" \
+            flutter build apk --release --split-per-abi \
+              --build-name "${{ steps.ver.outputs.name }}" \
+              --build-number "${{ github.run_number }}" \
+              --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
 
       - name: 收集产物
         run: |
@@ -135,7 +136,7 @@ jobs:
           restore-keys: ios-${{ runner.os }}-
 
       - name: 依赖
-        run: flutter pub get
+        run: bash scripts/ci_run.sh "依赖安装" flutter pub get
 
       - name: 计算版本号
         id: ver
@@ -150,10 +151,11 @@ jobs:
       # 未签名可用于产物检查/后续自签；真机分发需在 secrets 里配证书
       - name: 构建 iOS release（no codesign）
         run: |
-          flutter build ios --release --no-codesign \
-            --build-name "${{ steps.ver.outputs.name }}" \
-            --build-number "${{ github.run_number }}" \
-            --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
+          bash scripts/ci_run.sh "构建 iOS" \
+            flutter build ios --release --no-codesign \
+              --build-name "${{ steps.ver.outputs.name }}" \
+              --build-number "${{ github.run_number }}" \
+              --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
 
       - name: 打包
         run: |
