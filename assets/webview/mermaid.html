@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
+<title>Mermaid</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1f2328;
+    --border: #d1d9e0;
+    --muted: #59636e;
+    --accent: #0969da;
+  }
+  html[data-theme="dark"] {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --border: #3d444d;
+    --muted: #9198a1;
+    --accent: #4493f8;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+  #stage {
+    width: 100%;
+    min-height: 120px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    touch-action: pan-x pan-y;
+  }
+  #stage svg { max-width: 100%; height: auto; display: block; }
+
+  /* 缩放容器：由 svg-pan-zoom 接管时保持自然尺寸 */
+  #stage.zoomable {
+    display: block;
+    padding: 0;
+    width: 100vw;
+    height: 100vh;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  #stage.zoomable svg { max-width: none; }
+
+  #error {
+    display: none;
+    margin: 12px;
+    padding: 12px;
+    border: 1px solid #cf222e;
+    border-radius: 8px;
+    color: #cf222e;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  #error code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #loading {
+    padding: 24px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+  <div id="loading">正在渲染图表…</div>
+  <div id="error"></div>
+  <div id="stage"></div>
+
+<script src="svg-pan-zoom.min.js"></script>
+<script src="mermaid.min.js"></script>
+<script>
+(function () {
+  var stage = document.getElementById('stage');
+  var errorBox = document.getElementById('error');
+  var loading = document.getElementById('loading');
+  var panZoom = null;
+  var renderSeq = 0;
+
+  function post(payload) {
+    try {
+      var msg = JSON.stringify(payload);
+      if (window.FlutterBridge && window.FlutterBridge.postMessage) {
+        window.FlutterBridge.postMessage(msg);
+      } else if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(msg);
+      }
+    } catch (e) { /* 忽略通道异常 */ }
+  }
+
+  function setTheme(dark) {
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  }
+
+  function showError(message) {
+    loading.style.display = 'none';
+    stage.style.display = 'none';
+    errorBox.style.display = 'block';
+    errorBox.textContent = message;
+    post({ type: 'error', message: String(message) });
+  }
+
+  function reportSize() {
+    var svg = stage.querySelector('svg');
+    if (!svg) return;
+
+    // 关键：mermaid 默认输出 width="100%"，getBoundingClientRect 在
+    // 尚未完成布局时会得到 0。这里以 viewBox 作为固有尺寸，按容器宽度等比换算，
+    // 得到「在当前屏宽下这张图应该有多高」，Flutter 侧据此设置 WebView 高度。
+    var vb = svg.viewBox && svg.viewBox.baseVal;
+    var containerWidth = Math.max(stage.clientWidth - 24, 240);
+    var natW = vb && vb.width ? vb.width : 0;
+    var natH = vb && vb.height ? vb.height : 0;
+    if (!natW || !natH) {
+      var rect = svg.getBoundingClientRect();
+      natW = rect.width || 320;
+      natH = rect.height || 160;
+    }
+
+    // 全屏/可缩放模式下由 svg-pan-zoom 接管尺寸，不上报内联高度
+    if (stage.classList.contains('zoomable')) {
+      post({
+        type: 'resize',
+        width: Math.ceil(stage.clientWidth),
+        height: Math.ceil(stage.clientHeight),
+        naturalWidth: natW,
+        naturalHeight: natH,
+        zoomable: true,
+      });
+      return;
+    }
+
+    // 内联模式：按容器宽度等比换算，得到合适的展示高度
+    var scale = Math.min(containerWidth / natW, 1.6);
+    var displayW = natW * scale;
+    var displayH = natH * scale;
+
+    post({
+      type: 'resize',
+      width: Math.ceil(displayW),
+      height: Math.ceil(displayH),
+      naturalWidth: natW,
+      naturalHeight: natH,
+      scale: scale,
+      zoomable: false,
+    });
+  }
+
+  function setupPanZoom() {
+    var svg = stage.querySelector('svg');
+    if (!svg || typeof svgPanZoom === 'undefined') return;
+    stage.classList.add('zoomable');
+    // 让 SVG 保持自然尺寸，交给 pan-zoom 控制
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+    svg.style.width = '';
+    svg.style.height = '';
+    // 给 SVG 明确的像素尺寸，svg-pan-zoom 才能正确计算 viewport
+    var vb = svg.viewBox && svg.viewBox.baseVal;
+    if (vb && vb.width && vb.height) {
+      var w = Math.min(stage.clientWidth || window.innerWidth, vb.width * 2);
+      var h = w * (vb.height / vb.width);
+      svg.setAttribute('width', w);
+      svg.setAttribute('height', h);
+      svg.style.width = w + 'px';
+      svg.style.height = h + 'px';
+    }
+    try {
+      if (panZoom) { panZoom.destroy(); panZoom = null; }
+      panZoom = svgPanZoom(svg, {
+        controlIconsEnabled: false,
+        fit: true,
+        center: true,
+        minZoom: 0.4,
+        maxZoom: 12,
+        zoomScaleSensitivity: 0.35,
+        dblClickZoomEnabled: true,
+        mouseWheelZoomEnabled: true,
+        preventMouseEventsDefault: true,
+        contain: false,
+      });
+      panZoom.resize();
+      panZoom.fit();
+      panZoom.center();
+      window.addEventListener('resize', function () {
+        if (panZoom) { panZoom.resize(); panZoom.fit(); panZoom.center(); }
+      });
+    } catch (e) {
+      // pan-zoom 失败不影响静态展示
+      console.warn('svg-pan-zoom init failed', e);
+    }
+  }
+
+  window.__render = function (code, theme, enableZoom) {
+    var seq = ++renderSeq;
+    setTheme(theme === 'dark');
+    loading.style.display = 'block';
+    loading.textContent = '正在渲染图表…';
+    errorBox.style.display = 'none';
+    stage.style.display = 'flex';
+
+    if (typeof mermaid === 'undefined') {
+      showError('mermaid 未加载');
+      return;
+    }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: theme === 'dark' ? 'dark' : 'default',
+      securityLevel: 'loose',
+      // 关闭 HTML label，保证输出是纯 SVG（必要时可交给 flutter_svg 兜底）
+      flowchart: { htmlLabels: false, useMaxWidth: true, curve: 'basis' },
+      sequence: { useMaxWidth: true },
+      gantt: { useMaxWidth: true },
+      fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans", sans-serif',
+      suppressErrorRendering: true,
+    });
+
+    var id = 'mmd-' + seq;
+    Promise.resolve()
+      .then(function () { return mermaid.parse(code); })
+      .then(function () { return mermaid.render(id, code); })
+      .then(function (result) {
+        if (seq !== renderSeq) return; // 已被更新的渲染请求取代
+        loading.style.display = 'none';
+        stage.innerHTML = result.svg;
+        if (enableZoom) setupPanZoom();
+        // 等一帧，让布局稳定后再回传尺寸
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            reportSize();
+            post({ type: 'rendered', svg: result.svg });
+          });
+        });
+      })
+      .catch(function (err) {
+        if (seq !== renderSeq) return;
+        // 清理 mermaid 可能残留的错误节点
+        var stray = document.getElementById('d' + id);
+        if (stray) stray.remove();
+        showError('图表渲染失败：' + (err && err.message ? err.message : err));
+      });
+  };
+
+  window.__theme = setTheme;
+
+  window.__zoom = function (action) {
+    if (!panZoom) return false;
+    if (action === 'in') panZoom.zoomIn();
+    else if (action === 'out') panZoom.zoomOut();
+    else if (action === 'reset') { panZoom.resetZoom(); panZoom.fit(); panZoom.center(); }
+    else if (action === 'fit') { panZoom.fit(); panZoom.center(); }
+    return true;
+  };
+
+  document.addEventListener('DOMContentLoaded', function () {
+    post({ type: 'ready' });
+  });
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    post({ type: 'ready' });
+  }
+})();
+</script>
+</body>
+</html>

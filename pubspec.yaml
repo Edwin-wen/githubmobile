@@ -1,0 +1,58 @@
+name: githubmobile
+description: "GitHub mobile client — browse repos, render code & Mermaid docs on Android, iOS and HarmonyOS."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # --- 纯 Dart（无需平台适配，三端通用）---
+  flutter_riverpod: 3.4.3   # 3.5.0 起依赖 material_ui，而鸿蒙分支尚未适配该拆分包
+  go_router: 17.5.0         # 同上：18.x 依赖 material_ui/cupertino_ui
+  dio: ^5.11.1
+  collection: ^1.19.1
+  intl: ^0.20.2
+  flutter_markdown_plus: ^1.0.12
+  re_highlight: ^0.0.3
+  flutter_svg: ^2.5.1
+
+  # --- 原生插件：直接使用 CPF-Flutter 的 OpenHarmony 适配版（vendor/ohos 内置） ---
+  # 这些包的父包在 pubspec 里声明了 `ohos: default_package`，Android/iOS 仍走上游实现，
+  # 因此一套代码三端共用；改动记录见 docs/03-依赖座标.md。
+  webview_flutter:
+    path: vendor/ohos/webview_flutter
+  url_launcher:
+    path: vendor/ohos/url_launcher
+  path_provider:
+    path: vendor/ohos/path_provider
+  shared_preferences:
+    path: vendor/ohos/shared_preferences
+
+  # 鸿蒙安全存储：父包不声明 ohos 子包，必须显式引入适配实现
+  flutter_secure_storage: ^9.2.4
+  flutter_secure_storage_ohos:
+    git:
+      url: https://gitcode.com/CPF-Flutter/fluttertpc_flutter_secure_storage.git
+      path: flutter_secure_storage_ohos
+      ref: 9.2.4-ohos-1.0.0
+
+# 上游插件（如 flutter_secure_storage_windows / flutter_cache_manager）会拉 hosted 版
+# path_provider，与 vendor 的 git 版冲突，这里统一覆盖到本地 vendor。
+dependency_overrides:
+  path_provider:
+    path: vendor/ohos/path_provider
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/webview/

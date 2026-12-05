@@ -1,0 +1,27 @@
+# Flutter/Dart
+.dart_tool/
+.packages
+build/
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies
+.idea/
+.metadata
+
+# HarmonyOS build outputs
+ohos/**/build/
+ohos/.hvigor/
+ohos/oh_modules/
+ohos/local.properties
+**/oh-package-lock.json5
+
+# macOS
+.DS_Store
+
+# 签名材料（切勿入库）
+*.p12
+*.p7b
+*.cer
+*.jks
+*.keystore
+key.properties

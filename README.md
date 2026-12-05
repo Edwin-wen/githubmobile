@@ -1,0 +1,62 @@
+# GitHub Mobile（Flutter · Android / iOS / HarmonyOS）
+
+一套 Dart 代码，产出 Android、iOS 与 HarmonyOS NEXT 三端原生应用。
+
+## 功能
+
+- **GitHub 登录**：OAuth Device Flow（无需后端、不内置 client_secret）；另提供个人访问令牌入口
+- **仓库列表**：分页、下拉刷新、搜索、按 公开/私有/Fork/归档 筛选
+- **仓库浏览**：一次拉取全树 + 抽屉式目录侧边栏（平板为常驻双栏）+ 面包屑 + 分支切换
+- **文件渲染**：190+ 语言语法高亮、Markdown、Mermaid 流程图、图片；支持双指缩放
+
+## 快速开始
+
+```bash
+# 1. 环境（必须）
+source scripts/env.sh
+flutter doctor -v          # 确认 HarmonyOS toolchain 为绿
+
+# 2. 依赖
+flutter pub get
+
+# 3. 运行（需自备 OAuth App 的 client_id）
+flutter run --dart-define=GITHUB_CLIENT_ID=<你的 client_id>
+```
+
+未配置 `client_id` 时，可直接用「个人访问令牌」登录做联调。
+
+### 构建
+
+```bash
+flutter build apk --debug                 # build/app/outputs/flutter-apk/
+flutter build ios --simulator --debug      # build/ios/iphonesimulator/Runner.app
+flutter build hap --debug                  # ohos/entry/build/default/outputs/default/
+```
+
+> 鸿蒙上架需 `flutter build app --release` 并配置 AGC 证书。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [00-技术选型方案](docs/00-技术选型方案.md) | 选型对比、架构、模块设计、里程碑、风险 |
+| [01-需求与交互规格](docs/01-需求与交互规格.md) | 线框图、数据模型、API 契约 |
+| [02-风险与验证清单](docs/02-风险与验证清单.md) | Spike 计划与实测结论 |
+| [03-实施记录与踩坑](docs/03-实施记录与踩坑.md) | 版本兼容、SDK 检测、vendor 方案、渲染实测 |
+
+## 重要约束
+
+Flutter 3.44 把 Material/Cupertino 拆成了 `material_ui` / `cupertino_ui`，而鸿蒙 fork 只给
+`TargetPlatform` 加了 `ohos`，这两个包里的穷尽 `switch` 会编译失败（**三端都会挂**）。
+
+因此 `flutter_riverpod` 锁 **3.4.3**、`go_router` 锁 **17.5.0**。新增依赖前请先检查：
+
+```bash
+flutter pub deps | grep -E "material_ui|cupertino_ui"
+```
+
+## 测试
+
+```bash
+flutter test        # 13 个用例：树构建、类型识别、列表/浏览/渲染器
+```

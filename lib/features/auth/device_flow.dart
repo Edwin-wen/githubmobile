@@ -1,0 +1,246 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+
+import '../../core/app_config.dart';
+import '../../core/storage/token_store.dart';
+
+/// Device Flow 各阶段状态。
+sealed class DeviceFlowState {
+  const DeviceFlowState();
+}
+
+class DeviceFlowIdle extends DeviceFlowState {
+  const DeviceFlowIdle();
+}
+
+class DeviceFlowWaiting extends DeviceFlowState {
+  const DeviceFlowWaiting({
+    required this.userCode,
+    required this.verificationUri,
+    this.expiresAt,
+  });
+
+  final String userCode;
+  final String verificationUri;
+  final DateTime? expiresAt;
+}
+
+class DeviceFlowSuccess extends DeviceFlowState {
+  const DeviceFlowSuccess(this.auth);
+  final StoredAuth auth;
+}
+
+class DeviceFlowFailure extends DeviceFlowState {
+  const DeviceFlowFailure(this.message, {this.isDenied = false});
+  final String message;
+  final bool isDenied;
+}
+
+/// GitHub OAuth Device Flow 客户端。
+///
+/// 为什么用 Device Flow：移动端是公共客户端，无法安全保存 client_secret，
+/// 而 GitHub 的授权码交换强制要求 secret。设备码流程官方明确不需要 secret。
+class DeviceFlowClient {
+  DeviceFlowClient({Dio? dio})
+      : _dio = dio ??
+            Dio(BaseOptions(
+              connectTimeout: AppConfig.networkTimeout,
+              receiveTimeout: AppConfig.networkTimeout,
+              headers: <String, String>{
+                'Accept': 'application/json',
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+            ));
+
+  final Dio _dio;
+  Timer? _pollTimer;
+  bool _cancelled = false;
+
+  /// 第一步：申请设备码 + 用户码。
+  Future<({String deviceCode, String userCode, String verificationUri,
+      int interval, int expiresIn})> requestDeviceCode() async {
+    if (AppConfig.githubClientId.isEmpty) {
+      throw StateError(
+        '未配置 GitHub OAuth App 的 client_id。\n'
+        '请用 --dart-define=GITHUB_CLIENT_ID=xxx 启动，'
+        '或在 lib/core/app_config.dart 中填写。',
+      );
+    }
+
+    final res = await _dio.post<Map<String, dynamic>>(
+      AppConfig.githubDeviceCodeUrl,
+      data: <String, String>{
+        'client_id': AppConfig.githubClientId,
+        'scope': oauthScope,
+      },
+    );
+
+    final data = res.data ?? const <String, dynamic>{};
+    if (data['error'] != null) {
+      throw StateError(data['error_description'] as String? ??
+          data['error'] as String? ??
+          '申请设备码失败');
+    }
+
+    return (
+      deviceCode: data['device_code'] as String,
+      userCode: data['user_code'] as String,
+      verificationUri: data['verification_uri'] as String? ??
+          AppConfig.githubDeviceVerifyUrl,
+      interval: (data['interval'] as num?)?.toInt() ?? 5,
+      expiresIn: (data['expires_in'] as num?)?.toInt() ?? 900,
+    );
+  }
+
+  /// 第二步：按 interval 轮询换取 token，直到成功 / 拒绝 / 过期 / 取消。
+  Future<StoredAuth> pollForToken({
+    required String deviceCode,
+    int interval = 5,
+    int expiresIn = 900,
+    required void Function(DeviceFlowState state) onState,
+  }) async {
+    _cancelled = false;
+    final completer = Completer<StoredAuth>();
+    var currentInterval = interval;
+    final deadline = DateTime.now().add(Duration(seconds: expiresIn));
+
+    Future<void> tick() async {
+      if (_cancelled) {
+        if (!completer.isCompleted) completer.completeError(
+          StateError('已取消'),
+        );
+        return;
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        onState(const DeviceFlowFailure('授权码已过期，请重新发起登录'));
+        if (!completer.isCompleted) {
+          completer.completeError(StateError('expired_token'));
+        }
+        return;
+      }
+
+      try {
+        final res = await _dio.post<Map<String, dynamic>>(
+          AppConfig.githubTokenUrl,
+          data: <String, String>{
+            'client_id': AppConfig.githubClientId,
+            'device_code': deviceCode,
+            'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+          },
+        );
+        final data = res.data ?? const <String, dynamic>{};
+        final error = data['error'] as String?;
+
+        if (data['access_token'] != null) {
+          final auth = _authFromTokenResponse(data);
+          onState(DeviceFlowSuccess(auth));
+          if (!completer.isCompleted) completer.complete(auth);
+          return;
+        }
+
+        switch (error) {
+          case 'authorization_pending':
+            // 继续等
+            break;
+          case 'slow_down':
+            // 官方要求：间隔至少 +5 秒
+            currentInterval = ((data['interval'] as num?)?.toInt() ??
+                    currentInterval + 5);
+            break;
+          case 'expired_token':
+            onState(const DeviceFlowFailure('授权码已过期，请重新发起登录'));
+            if (!completer.isCompleted) {
+              completer.completeError(StateError('expired_token'));
+            }
+            return;
+          case 'access_denied':
+            onState(const DeviceFlowFailure('你已拒绝授权', isDenied: true));
+            if (!completer.isCompleted) {
+              completer.completeError(StateError('access_denied'));
+            }
+            return;
+          case 'device_flow_disabled':
+            onState(const DeviceFlowFailure(
+              '该 OAuth App 未启用 Device Flow，请到 GitHub 设置里勾选 Enable Device Flow',
+            ));
+            if (!completer.isCompleted) {
+              completer.completeError(StateError('device_flow_disabled'));
+            }
+            return;
+          default:
+            if (error != null) {
+              final desc = data['error_description'] as String? ?? error;
+              onState(DeviceFlowFailure('授权失败：$desc'));
+              if (!completer.isCompleted) {
+                completer.completeError(StateError(desc));
+              }
+              return;
+            }
+        }
+      } on DioException catch (e) {
+        // 网络抖动不应立即终止，交给下一次轮询
+        if (e.response == null) {
+          // 保持继续
+        } else {
+          onState(DeviceFlowFailure('网络错误：${e.message}'));
+          if (!completer.isCompleted) completer.completeError(e);
+          return;
+        }
+      }
+
+      _pollTimer = Timer(Duration(seconds: currentInterval), () {
+        unawaited(tick());
+      });
+    }
+
+    await tick();
+    return completer.future;
+  }
+
+  /// 刷新 token（device flow 获得的 token 刷新时无需 secret）。
+  Future<StoredAuth> refresh(String refreshToken) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      AppConfig.githubTokenUrl,
+      data: <String, String>{
+        'client_id': AppConfig.githubClientId,
+        'grant_type': 'refresh_token',
+        'refresh_token': refreshToken,
+      },
+    );
+    final data = res.data ?? const <String, dynamic>{};
+    if (data['access_token'] == null) {
+      throw StateError(data['error_description'] as String? ??
+          data['error'] as String? ??
+          '刷新 token 失败');
+    }
+    return _authFromTokenResponse(data, fallbackRefresh: refreshToken);
+  }
+
+  StoredAuth _authFromTokenResponse(
+    Map<String, dynamic> data, {
+    String? fallbackRefresh,
+  }) {
+    final now = DateTime.now().toUtc();
+    final expiresIn = (data['expires_in'] as num?)?.toInt();
+    final refreshExpiresIn = (data['refresh_token_expires_in'] as num?)?.toInt();
+    return StoredAuth(
+      accessToken: data['access_token'] as String,
+      refreshToken: data['refresh_token'] as String? ?? fallbackRefresh,
+      accessTokenExpiresAt:
+          expiresIn == null ? null : now.add(Duration(seconds: expiresIn)),
+      refreshTokenExpiresAt: refreshExpiresIn == null
+          ? null
+          : now.add(Duration(seconds: refreshExpiresIn)),
+      scope: data['scope'] as String?,
+    );
+  }
+
+  void cancel() {
+    _cancelled = true;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  void dispose() => cancel();
+}

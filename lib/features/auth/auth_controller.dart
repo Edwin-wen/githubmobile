@@ -1,0 +1,221 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/models.dart';
+import '../../core/network/api_exception.dart';
+import '../../core/network/github_api.dart';
+import '../../core/network/interceptors.dart';
+import '../../core/storage/token_store.dart';
+import 'device_flow.dart';
+
+/// 认证状态。
+sealed class AuthState {
+  const AuthState();
+}
+
+class AuthUnknown extends AuthState {
+  const AuthUnknown();
+}
+
+class AuthSignedOut extends AuthState {
+  const AuthSignedOut({this.message});
+  final String? message;
+}
+
+class AuthSignedIn extends AuthState {
+  const AuthSignedIn({required this.user, required this.auth});
+  final GhUser user;
+  final StoredAuth auth;
+}
+
+/// 认证控制器：负责 token 生命周期与账号态。
+class AuthNotifier extends ChangeNotifier {
+  AuthNotifier({
+    required SecureTokenStore store,
+    required AppPrefs prefs,
+    required RateLimitInterceptor rateLimit,
+  })  : _store = store,
+        _prefs = prefs,
+        _rateLimit = rateLimit,
+        _state = const AuthUnknown() {
+    _dio = buildDio(
+      tokenProvider: () => _currentAuth?.accessToken,
+      onUnauthorized: _handleUnauthorized,
+      rateLimit: rateLimit,
+    );
+    _api = GithubApi(_dio);
+  }
+
+  final SecureTokenStore _store;
+  final AppPrefs _prefs;
+  final RateLimitInterceptor _rateLimit;
+
+  late final dynamic _dio;
+  late final GithubApi _api;
+
+  AuthState _state;
+  StoredAuth? _currentAuth;
+  String? _tokenOverride;
+
+  AuthState get state => _state;
+
+  void _setState(AuthState next) {
+    _state = next;
+    notifyListeners();
+  }
+
+  GithubApi get api => _api;
+  AppPrefs get prefs => _prefs;
+  RateLimitSnapshot get rateLimit => _rateLimit.snapshot;
+  String? get token => _currentAuth?.accessToken ?? _tokenOverride;
+
+  /// 冷启动恢复登录态。
+  Future<void> restore() async {
+    await _store.read().then((auth) async {
+      if (auth == null) {
+        _setState(const AuthSignedOut());
+        return;
+      }
+      _currentAuth = auth;
+
+      // access token 已过期且可刷新
+      if (auth.isExpired && auth.canRefresh) {
+        final ok = await _refreshToken();
+        if (!ok) {
+          await _signOutInternal(message: '登录已过期，请重新登录');
+          return;
+        }
+      }
+
+      try {
+        final user = await api.currentUser();
+        await _store.saveLastLogin(user.login);
+        _setState(AuthSignedIn(user: user, auth: _currentAuth!));
+      } on UnauthorizedException {
+        final ok = await _refreshToken();
+        if (!ok) {
+          await _signOutInternal(message: '登录已失效，请重新登录');
+          return;
+        }
+        try {
+          final user = await api.currentUser();
+          _setState(AuthSignedIn(user: user, auth: _currentAuth!));
+        } catch (e) {
+          await _signOutInternal(message: _msg(e));
+        }
+      } catch (e) {
+        // 网络问题：保留登录态，但界面需要能提示
+        _setState(AuthSignedOut(message: '无法连接 GitHub：${_msg(e)}'));
+      }
+    });
+  }
+
+  /// 设备码登录成功后的落库与身份校验。
+  Future<void> completeSignIn(
+    StoredAuth auth, {
+    required DeviceFlowClient client,
+  }) async {
+    _currentAuth = auth;
+    await _store.write(auth);
+    final user = await api.currentUser();
+    await _store.saveLastLogin(user.login);
+    _setState(AuthSignedIn(user: user, auth: auth));
+  }
+
+  /// 使用个人访问令牌登录（内测/无 OAuth App 时的兜底入口）。
+  Future<void> signInWithToken(String pat) async {
+    final token = pat.trim();
+    if (token.isEmpty) {
+      throw const ApiException('令牌不能为空');
+    }
+    _tokenOverride = token;
+    final user = await api.currentUser();
+    final auth = StoredAuth(accessToken: token);
+    _currentAuth = auth;
+    _tokenOverride = null;
+    await _store.write(auth);
+    await _store.saveLastLogin(user.login);
+    _setState(AuthSignedIn(user: user, auth: auth));
+  }
+
+  Future<bool> _refreshToken() async {
+    final auth = _currentAuth;
+    if (auth == null || !auth.canRefresh) return false;
+    try {
+      final client = DeviceFlowClient();
+      final fresh = await client.refresh(auth.refreshToken!);
+      client.dispose();
+      _currentAuth = fresh;
+      await _store.write(fresh);
+      return true;
+    } catch (e) {
+      debugPrint('refresh failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _handleUnauthorized() async {
+    final auth = _currentAuth;
+    if (auth == null) return;
+    if (auth.canRefresh) {
+      final ok = await _refreshToken();
+      if (ok) return;
+    }
+    await _signOutInternal(message: '登录已失效，请重新登录');
+  }
+
+  Future<void> signOut() => _signOutInternal();
+
+  Future<void> _signOutInternal({String? message}) async {
+    _currentAuth = null;
+    _tokenOverride = null;
+    await _store.clear();
+    _setState(AuthSignedOut(message: message));
+  }
+
+  String _msg(Object e) => e is GhException ? e.message : e.toString();
+}
+
+// ---------------------------------------------------------------------------
+// Providers
+// ---------------------------------------------------------------------------
+
+/// 由 main() 创建并通过 ProviderScope.overrides 注入。
+final authControllerProvider =
+    Provider<AuthNotifier>((ref) => throw UnimplementedError('需在 main() 中 override'));
+
+final appPrefsProvider =
+    Provider<AppPrefs>((ref) => throw UnimplementedError('需在 main() 中 override'));
+
+/// 把 ChangeNotifier 桥接成 Riverpod 可 watch 的状态。
+class AuthStateNotifier extends Notifier<AuthState> {
+  @override
+  AuthState build() {
+    final auth = ref.watch(authControllerProvider);
+    void listener() {
+      if (state != auth.state) state = auth.state;
+    }
+
+    auth.addListener(listener);
+    ref.onDispose(() => auth.removeListener(listener));
+    return auth.state;
+  }
+}
+
+final authStateProvider =
+    NotifierProvider<AuthStateNotifier, AuthState>(AuthStateNotifier.new);
+
+final currentUserProvider = Provider<GhUser?>((ref) {
+  final s = ref.watch(authStateProvider);
+  return s is AuthSignedIn ? s.user : null;
+});
+
+final currentApiProvider = Provider<GithubApi>(
+  (ref) => ref.watch(authControllerProvider).api,
+);
+
+final rateLimitProvider = Provider<RateLimitSnapshot>(
+  (ref) => ref.watch(authControllerProvider).rateLimit,
+);
