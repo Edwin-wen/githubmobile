@@ -63,6 +63,10 @@ flutter test        # 13 个用例：树构建、类型识别、列表/浏览/�
 
 ## 界面
 
-| 登录（Android） | Mermaid 内联 | Mermaid 全屏缩放 | 登录（iOS） |
-|---|---|---|---|
-| ![login](docs/screenshots/01-login-android.png) | ![inline](docs/screenshots/02-mermaid-inline.png) | ![full](docs/screenshots/03-mermaid-fullscreen.png) | ![ios](docs/screenshots/04-login-ios.png) |
+| 仓库列表 | 目录浏览 | 侧边栏 |
+|---|---|---|
+| ![repos](docs/screenshots/05-repo-list-real.png) | ![files](docs/screenshots/06-repo-files.png) | ![sidebar](docs/screenshots/07-sidebar.png) |
+
+| 代码高亮 | Markdown | Mermaid 全屏 |
+|---|---|---|
+| ![code](docs/screenshots/08-code-java.png) | ![md](docs/screenshots/09-markdown.png) | ![mermaid](docs/screenshots/03-mermaid-fullscreen.png) |
