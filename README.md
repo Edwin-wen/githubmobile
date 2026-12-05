@@ -76,7 +76,7 @@ flutter pub deps | grep -E "material_ui|cupertino_ui"
 ## 测试
 
 ```bash
-flutter test        # 48 个用例：树构建/性能、Device Flow 状态机、登录 UI、列表、浏览、渲染器、降级路径
+flutter test        # 50 个用例：树构建/性能、Device Flow 状态机、登录 UI、列表、浏览、渲染器、降级路径
 ```
 
 ## 界面
