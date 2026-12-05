@@ -49,7 +49,8 @@ jobs:
           echo "DEVECO_SDK_HOME=${DEVECO_SDK_HOME:-<未设置>}"
           command -v hvigorw >/dev/null || { echo "::error::找不到 hvigorw，请把 DevEco 的 tools/hvigor/bin 加入 runner 的 PATH"; exit 1; }
           command -v ohpm    >/dev/null || { echo "::error::找不到 ohpm"; exit 1; }
-          flutter doctor -v | tee doctor.log
+          # flutter doctor 在缺少其他平台工具链时会返回非 0，这里只要它的输出
+          flutter doctor -v 2>&1 | tee doctor.log || true
           grep -q "HarmonyOS toolchain" doctor.log || { echo "::error::flutter doctor 未识别鸿蒙工具链"; exit 1; }
 
       - name: 依赖
