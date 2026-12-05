@@ -1,0 +1,67 @@
+name: Setup Flutter (CPF-Flutter HarmonyOS fork)
+description: 克隆/缓存鸿蒙版 Flutter SDK，并把它加入 PATH
+
+inputs:
+  tag:
+    description: CPF-Flutter 的 tag（形如 3.44.9+ohos-1.0.0）
+    required: false
+    default: '3.44.9+ohos-1.0.0'
+  path:
+    description: SDK 安装目录
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: 解析安装路径
+      id: paths
+      shell: bash
+      run: |
+        set -euo pipefail
+        target="${{ inputs.path }}"
+        if [ -z "$target" ]; then target="$HOME/flutter-ohos"; fi
+        echo "sdk=$target" >> "$GITHUB_OUTPUT"
+
+    - name: 缓存 SDK
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.paths.outputs.sdk }}
+        key: flutter-ohos-${{ runner.os }}-${{ inputs.tag }}-v1
+
+    - name: 克隆 SDK（带镜像回退）
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        SDK: ${{ steps.paths.outputs.sdk }}
+      run: |
+        set -euo pipefail
+        if [ -x "$SDK/bin/flutter" ]; then
+          echo "已存在 SDK：$SDK"
+          exit 0
+        fi
+        mkdir -p "$(dirname "$SDK")"
+        clone() {
+          git clone --depth 1 --branch "$TAG" "$1" "$SDK"
+        }
+        # gitcode 与 atomgit 是同一套后端，互为回退
+        clone https://gitcode.com/CPF-Flutter/flutter_flutter.git \
+          || { rm -rf "$SDK"; clone https://atomgit.com/CPF-Flutter/flutter_flutter.git; }
+        echo "SDK 版本：$(git -C "$SDK" describe --tags 2>/dev/null || echo "$TAG")"
+
+    - name: 加入 PATH
+      shell: bash
+      run: echo "${{ steps.paths.outputs.sdk }}/bin" >> "$GITHUB_PATH"
+
+    - name: 预热（下载 Dart SDK / 引擎产物）
+      shell: bash
+      env:
+        PUB_HOSTED_URL: https://pub.flutter-io.cn
+        FLUTTER_STORAGE_BASE_URL: https://storage.flutter-io.cn
+        FLUTTER_OHOS_STORAGE_BASE_URL: https://flutter-ohos.obs.cn-south-1.myhuaweicloud.com
+        FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      run: |
+        set -euo pipefail
+        # 首次运行会下载 ~1GB 引擎/产物；失败重试一次，规避网络抖动
+        flutter --version || { sleep 10; flutter --version; }
+        flutter config --no-analytics >/dev/null 2>&1 || true
