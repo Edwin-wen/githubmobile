@@ -38,7 +38,8 @@ class FileViewer extends ConsumerWidget {
     // 1) 体积超限
     if (file.isTooLarge) {
       return _NoticeCard(
-        icon: Icons.data_usage_outlined,
+        // 别用 data_usage（静止时像加载圈），用明确表示"文件"的图标
+        icon: Icons.file_present_outlined,
         title: '文件较大（${_fmtSize(file.size)}）',
         message: '为保证流畅，暂不内联渲染。可在浏览器中查看完整内容。',
         actionLabel: '在浏览器打开',
