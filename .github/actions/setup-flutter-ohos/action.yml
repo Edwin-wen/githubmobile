@@ -118,8 +118,7 @@ runs:
     - name: 预热（Dart SDK / 引擎产物）
       shell: bash
       env:
-        PUB_HOSTED_URL: https://pub.flutter-io.cn
-        FLUTTER_STORAGE_BASE_URL: https://storage.flutter-io.cn
+        FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
         FLUTTER_OHOS_STORAGE_BASE_URL: https://flutter-ohos.obs.cn-south-1.myhuaweicloud.com
         FLUTTER_SUPPRESS_ANALYTICS: 'true'
       run: |

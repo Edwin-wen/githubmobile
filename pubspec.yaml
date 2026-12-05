@@ -36,10 +36,7 @@ dependencies:
   # 鸿蒙安全存储：父包不声明 ohos 子包，必须显式引入适配实现
   flutter_secure_storage: ^9.2.4
   flutter_secure_storage_ohos:
-    git:
-      url: https://gitcode.com/CPF-Flutter/fluttertpc_flutter_secure_storage.git
-      path: flutter_secure_storage_ohos
-      ref: 9.2.4-ohos-1.0.0
+    path: vendor/ohos/flutter_secure_storage_ohos
 
 # 上游插件（如 flutter_secure_storage_windows / flutter_cache_manager）会拉 hosted 版
 # path_provider，与 vendor 的 git 版冲突，这里统一覆盖到本地 vendor。
