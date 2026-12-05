@@ -4,9 +4,13 @@ class AppConfig {
 
   /// GitHub OAuth App 的 client_id（公开信息，可安全写入客户端）。
   /// 需在 https://github.com/settings/developers 创建 OAuth App 并勾选 Enable Device Flow。
+  ///
+  /// 默认值就是本项目的 OAuth App —— client_id 本身是公开的（会出现在授权链接里），
+  /// 写进客户端是 OAuth 的常规做法；用 `--dart-define=GITHUB_CLIENT_ID=xxx` 可覆盖，
+  /// 这样 CI 不配仓库变量也能产出可用的包。
   static const String githubClientId = String.fromEnvironment(
     'GITHUB_CLIENT_ID',
-    defaultValue: '',
+    defaultValue: 'Ov23liBD8WD7Kmh6Lfan',
   );
 
   /// 需要访问私有仓库，因此必须有 repo；read:user 用于读取账号资料。

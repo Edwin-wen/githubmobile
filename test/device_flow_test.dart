@@ -87,7 +87,9 @@ void main() {
     });
 
     test('未配置 client_id 时给出可读错误', () async {
-      final client = DeviceFlowClient(dio: _dioWith((_) async => '{}'));
+      // 显式传空串：AppConfig 现在有内置默认值，这里验证的是"完全没有 id"的兜底
+      final client =
+          DeviceFlowClient(clientId: '', dio: _dioWith((_) async => '{}'));
       expect(
         () => client.requestDeviceCode(),
         throwsA(isA<StateError>().having(

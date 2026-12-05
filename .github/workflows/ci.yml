@@ -46,6 +46,17 @@ jobs:
           key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
           restore-keys: pub-${{ runner.os }}-
 
+      # client_id 默认值已写在 lib/core/app_config.dart；只有配置了仓库变量时才覆盖。
+      # 注意不能直接传 --dart-define=GITHUB_CLIENT_ID=${{ vars.X }}：变量为空时会传空串，
+      # 反而把代码里的默认值盖掉。
+      - name: 准备 client_id 参数
+        run: |
+          if [ -n "${{ vars.GITHUB_CLIENT_ID }}" ]; then
+            echo "CLIENT_ID_DEFINE=--dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}" >> "$GITHUB_ENV"
+          else
+            echo "未配置 GITHUB_CLIENT_ID 变量，使用代码内默认值"
+          fi
+
       - name: 依赖
         run: bash scripts/ci_run.sh "依赖安装" flutter pub get
 
@@ -88,6 +99,17 @@ jobs:
             ~/.gradle/wrapper
           key: android-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*') }}
           restore-keys: android-${{ runner.os }}-
+
+      # client_id 默认值已写在 lib/core/app_config.dart；只有配置了仓库变量时才覆盖。
+      # 注意不能直接传 --dart-define=GITHUB_CLIENT_ID=${{ vars.X }}：变量为空时会传空串，
+      # 反而把代码里的默认值盖掉。
+      - name: 准备 client_id 参数
+        run: |
+          if [ -n "${{ vars.GITHUB_CLIENT_ID }}" ]; then
+            echo "CLIENT_ID_DEFINE=--dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}" >> "$GITHUB_ENV"
+          else
+            echo "未配置 GITHUB_CLIENT_ID 变量，使用代码内默认值"
+          fi
 
       - name: 依赖
         run: bash scripts/ci_run.sh "依赖安装" flutter pub get
@@ -152,6 +174,17 @@ jobs:
             ios/Pods
           key: ios-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'ios/Podfile.lock') }}
           restore-keys: ios-${{ runner.os }}-
+
+      # client_id 默认值已写在 lib/core/app_config.dart；只有配置了仓库变量时才覆盖。
+      # 注意不能直接传 --dart-define=GITHUB_CLIENT_ID=${{ vars.X }}：变量为空时会传空串，
+      # 反而把代码里的默认值盖掉。
+      - name: 准备 client_id 参数
+        run: |
+          if [ -n "${{ vars.GITHUB_CLIENT_ID }}" ]; then
+            echo "CLIENT_ID_DEFINE=--dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}" >> "$GITHUB_ENV"
+          else
+            echo "未配置 GITHUB_CLIENT_ID 变量，使用代码内默认值"
+          fi
 
       - name: 依赖
         run: bash scripts/ci_run.sh "依赖安装" flutter pub get
