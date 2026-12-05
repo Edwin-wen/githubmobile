@@ -8,10 +8,13 @@ import 'package:githubmobile/features/auth/device_flow.dart';
 
 /// 可编排响应的假 HTTP 适配器，用来模拟 GitHub 的设备码端点。
 class _FakeAdapter implements HttpClientAdapter {
-  _FakeAdapter(this._handler);
+  _FakeAdapter(this._handler, {this.statusOf});
 
   /// 参数：请求路径；返回：JSON 字符串。
   final Future<String> Function(RequestOptions options) _handler;
+
+  /// 可选：按请求决定 HTTP 状态码（默认 200），用于模拟 5xx。
+  final int Function(RequestOptions options)? statusOf;
 
   @override
   Future<ResponseBody> fetch(
@@ -20,11 +23,14 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final body = await _handler(options);
+    final code = statusOf?.call(options) ?? 200;
     return ResponseBody.fromString(
       body,
-      200,
+      code,
       headers: <String, List<String>>{
-        Headers.contentTypeHeader: <String>['application/json'],
+        Headers.contentTypeHeader: <String>[
+          code == 200 ? 'application/json' : 'text/plain',
+        ],
       },
     );
   }
@@ -33,9 +39,12 @@ class _FakeAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-Dio _dioWith(Future<String> Function(RequestOptions) handler) {
+Dio _dioWith(
+  Future<String> Function(RequestOptions) handler, {
+  int Function(RequestOptions)? statusOf,
+}) {
   final dio = Dio(BaseOptions(baseUrl: 'https://github.com'));
-  dio.httpClientAdapter = _FakeAdapter(handler);
+  dio.httpClientAdapter = _FakeAdapter(handler, statusOf: statusOf);
   return dio;
 }
 
@@ -277,5 +286,63 @@ void main() {
           reason: 'device flow 的 refresh 不得发送 client_secret');
       client.dispose();
     });
+  });
+
+  test('轮询遇到 502 不会直接判死，会继续等到授权', () async {
+    var tokenCalls = 0;
+    final client = DeviceFlowClient(
+      dio: _dioWith(
+        (options) async {
+          if (options.path == '/login/device/code') return _deviceCodeJson();
+          tokenCalls++;
+          if (tokenCalls <= 2) return 'Bad Gateway';
+          return _tokenJson();
+        },
+        statusOf: (options) {
+          if (options.path == '/login/device/code') return 200;
+          return tokenCalls <= 2 ? 502 : 200;
+        },
+      ),
+    );
+
+    final states = <DeviceFlowState>[];
+    final auth = await client.pollForToken(
+      deviceCode: 'dev-code-502',
+      interval: 0,
+      expiresIn: 30,
+      onState: states.add,
+    );
+
+    expect(auth.accessToken, 'gho_test_access');
+    expect(tokenCalls, 3, reason: '前两次 502 应被当作瞬时错误重试');
+    expect(states.whereType<DeviceFlowFailure>(), isEmpty,
+        reason: '瞬时 502 不应产生失败状态');
+  });
+
+  test('持续 502 到阈值后给出可读提示，而不是抛出 DioException 原文', () async {
+    final client = DeviceFlowClient(
+      dio: _dioWith(
+        (options) async =>
+            options.path == '/login/device/code' ? _deviceCodeJson() : 'Bad Gateway',
+        statusOf: (options) =>
+            options.path == '/login/device/code' ? 200 : 502,
+      ),
+    );
+
+    final states = <DeviceFlowState>[];
+    await expectLater(
+      client.pollForToken(
+        deviceCode: 'dev-code-always-502',
+        interval: 0,
+        expiresIn: 600,
+        onState: states.add,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final failure = states.whereType<DeviceFlowFailure>().last;
+    expect(failure.message, contains('网络'));
+    expect(failure.message, isNot(contains('DioException')));
+    expect(failure.message, isNot(contains('validateStatus')));
   });
 }

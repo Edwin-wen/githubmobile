@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/app_config.dart';
 import '../../core/storage/token_store.dart';
@@ -65,6 +66,9 @@ class DeviceFlowClient {
   /// 否则只取消 Timer 会让 completer 永远悬挂（实测超时是 30s+ 不返回）。
   Completer<StoredAuth>? _activePoll;
 
+  /// 连续瞬时失败次数；到阈值才放弃（避免 GitHub 偶发 502 把登录打死）。
+  int transientFailures = 0;
+
   /// 第一步：申请设备码 + 用户码。
   Future<({String deviceCode, String userCode, String verificationUri,
       int interval, int expiresIn})> requestDeviceCode() async {
@@ -108,6 +112,16 @@ class DeviceFlowClient {
     );
   }
 
+  void _failLogin(
+    void Function(DeviceFlowState) onState,
+    Completer<StoredAuth> completer,
+    String message,
+  ) {
+    onState(DeviceFlowFailure(message));
+    _activePoll = null;
+    if (!completer.isCompleted) completer.completeError(StateError(message));
+  }
+
   /// 第二步：按 interval 轮询换取 token，直到成功 / 拒绝 / 过期 / 取消。
   Future<StoredAuth> pollForToken({
     required String deviceCode,
@@ -116,6 +130,7 @@ class DeviceFlowClient {
     required void Function(DeviceFlowState state) onState,
   }) async {
     _cancelled = false;
+    transientFailures = 0;
     final completer = Completer<StoredAuth>();
     _activePoll = completer;
     var currentInterval = interval;
@@ -137,8 +152,11 @@ class DeviceFlowClient {
         return;
       }
 
+      // 轮询是幂等的：瞬时故障（断网、5xx、响应不是 JSON）不该把整个登录判死，
+      // 否则一次 502 就会让用户看到一堆 DioException 原文（实测 GitHub 会偶发 502）。
+      Map<String, dynamic>? data;
       try {
-        final res = await _dio.post<Map<String, dynamic>>(
+        final res = await _dio.post<dynamic>(
           AppConfig.githubTokenUrl,
           data: <String, String>{
             'client_id': _clientId,
@@ -146,7 +164,38 @@ class DeviceFlowClient {
             'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
           },
         );
-        final data = res.data ?? const <String, dynamic>{};
+        final raw = res.data;
+        if (raw is Map) data = Map<String, dynamic>.from(raw);
+      } on DioException catch (e) {
+        final status = e.response?.statusCode;
+        final transient = e.response == null ||
+            status == null ||
+            status >= 500 ||
+            status == 429;
+        if (!transient) {
+          _failLogin(
+            onState,
+            completer,
+            '授权失败（HTTP $status），请重新发起登录',
+          );
+          return;
+        }
+        transientFailures++;
+        if (kDebugMode) {
+          debugPrint('[device_flow] 轮询瞬时失败 HTTP $status，继续等待');
+        }
+      } catch (e) {
+        // 解析失败（如 502 返回 HTML 错误页）同样按瞬时处理
+        transientFailures++;
+        if (kDebugMode) debugPrint('[device_flow] 轮询响应解析失败: $e');
+      }
+
+      if (transientFailures >= 12) {
+        _failLogin(onState, completer, '网络不稳定，多次重试仍失败，请稍后再试');
+        return;
+      }
+
+      if (data != null) {
         final error = data['error'] as String?;
 
         if (data['access_token'] != null) {
@@ -167,11 +216,7 @@ class DeviceFlowClient {
                     currentInterval + 5);
             break;
           case 'expired_token':
-            onState(const DeviceFlowFailure('授权码已过期，请重新发起登录'));
-            _activePoll = null;
-            if (!completer.isCompleted) {
-              completer.completeError(StateError('expired_token'));
-            }
+            _failLogin(onState, completer, '授权码已过期，请重新发起登录');
             return;
           case 'access_denied':
             onState(const DeviceFlowFailure('你已拒绝授权', isDenied: true));
@@ -181,34 +226,18 @@ class DeviceFlowClient {
             }
             return;
           case 'device_flow_disabled':
-            onState(const DeviceFlowFailure(
+            _failLogin(
+              onState,
+              completer,
               '该 OAuth App 未启用 Device Flow，请到 GitHub 设置里勾选 Enable Device Flow',
-            ));
-            _activePoll = null;
-            if (!completer.isCompleted) {
-              completer.completeError(StateError('device_flow_disabled'));
-            }
+            );
             return;
           default:
             if (error != null) {
               final desc = data['error_description'] as String? ?? error;
-              onState(DeviceFlowFailure('授权失败：$desc'));
-              _activePoll = null;
-              if (!completer.isCompleted) {
-                completer.completeError(StateError(desc));
-              }
+              _failLogin(onState, completer, '授权失败：$desc');
               return;
             }
-        }
-      } on DioException catch (e) {
-        // 网络抖动不应立即终止，交给下一次轮询
-        if (e.response == null) {
-          // 保持继续
-        } else {
-          onState(DeviceFlowFailure('网络错误：${e.message}'));
-          _activePoll = null;
-          if (!completer.isCompleted) completer.completeError(e);
-          return;
         }
       }
 
