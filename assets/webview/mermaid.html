@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Mermaid</title>
 <style>
   :root {
@@ -47,8 +47,13 @@
     height: 100vh;
     min-height: 100vh;
     overflow: hidden;
+    /* 关键：不让浏览器接管手势（否则双指缩放的是整页，而不是图） */
+    touch-action: none;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
-  #stage.zoomable svg { max-width: none; }
+  #stage.zoomable svg { max-width: none; width: 100%; height: 100%; display: block; }
 
   #error {
     display: none;
@@ -76,14 +81,13 @@
   <div id="error"></div>
   <div id="stage"></div>
 
-<script src="svg-pan-zoom.min.js"></script>
+
 <script src="mermaid.min.js"></script>
 <script>
 (function () {
   var stage = document.getElementById('stage');
   var errorBox = document.getElementById('error');
   var loading = document.getElementById('loading');
-  var panZoom = null;
   var renderSeq = 0;
 
   function post(payload) {
@@ -160,49 +164,164 @@
     });
   }
 
+  // ---- 用 viewBox 实现缩放/平移 ----
+  // 不走 CSS transform：Android WebView 里 SVG 的布局宽度会被父容器限制，
+  // transform 之后 getBoundingClientRect 明显对不上（实测 2966px 的图实际只有 412px 宽）。
+  // 直接改 viewBox 最稳：不动尺寸，只改可视窗口，所有引擎行为一致。
+  var pz = null;   // { svg, vx, vy, vw, vh, s, x0, y0 }
+  var gesture = null;
+  var gesturesBound = false;
+
+  function pzStageSize() {
+    return { w: stage.clientWidth || window.innerWidth, h: stage.clientHeight || window.innerHeight };
+  }
+
+  function pzFitScale() {
+    if (!pz) return 1;
+    var st = pzStageSize();
+    return Math.min(st.w / pz.vw, st.h / pz.vh);
+  }
+
+  function pzApply() {
+    if (!pz) return;
+    var st = pzStageSize();
+    var W = st.w / pz.s;
+    var H = st.h / pz.s;
+    pz.svg.setAttribute('viewBox', pz.x0.toFixed(2) + ' ' + pz.y0.toFixed(2) + ' ' + W.toFixed(2) + ' ' + H.toFixed(2));
+  }
+
+  function pzCenter() {
+    if (!pz) return;
+    var st = pzStageSize();
+    pz.x0 = (pz.vx + pz.vw / 2) - (st.w / pz.s) / 2;
+    pz.y0 = (pz.vy + pz.vh / 2) - (st.h / pz.s) / 2;
+  }
+
+  function pzFit() {
+    if (!pz) return;
+    pz.s = pzFitScale() * 0.96;
+    pzCenter();
+    pzApply();
+  }
+
+  function pzActual() {           // 1:1，一个 SVG 单位 = 一个 CSS 像素
+    if (!pz) return;
+    pz.s = 1;
+    pzCenter();
+    pzApply();
+  }
+
+  function pzZoomAt(factor, px, py) {   // px/py 为舞台内坐标
+    if (!pz) return;
+    var st = pzStageSize();
+    var W = st.w / pz.s;
+    var anchorX = pz.x0 + (px / st.w) * W;
+    var anchorY = pz.y0 + (py / st.h) * (st.h / pz.s);
+    pz.s = Math.max(0.02, Math.min(20, pz.s * factor));
+    var W2 = st.w / pz.s;
+    pz.x0 = anchorX - (px / st.w) * W2;
+    pz.y0 = anchorY - (py / st.h) * (st.h / pz.s);
+    pzApply();
+  }
+
   function setupPanZoom() {
     var svg = stage.querySelector('svg');
-    if (!svg || typeof svgPanZoom === 'undefined') return;
+    if (!svg) return;
     stage.classList.add('zoomable');
-    // 让 SVG 保持自然尺寸，交给 pan-zoom 控制
-    svg.removeAttribute('width');
-    svg.removeAttribute('height');
-    svg.style.width = '';
-    svg.style.height = '';
-    // 给 SVG 明确的像素尺寸，svg-pan-zoom 才能正确计算 viewport
     var vb = svg.viewBox && svg.viewBox.baseVal;
-    if (vb && vb.width && vb.height) {
-      var w = Math.min(stage.clientWidth || window.innerWidth, vb.width * 2);
-      var h = w * (vb.height / vb.width);
-      svg.setAttribute('width', w);
-      svg.setAttribute('height', h);
-      svg.style.width = w + 'px';
-      svg.style.height = h + 'px';
+    if (!vb || !vb.width || !vb.height) return;
+    pz = { svg: svg, vx: vb.x, vy: vb.y, vw: vb.width, vh: vb.height, s: 1, x0: vb.x, y0: vb.y };
+    bindGestures();
+    pzFit();
+  }
+
+  function bindGestures() {
+    if (gesturesBound) return;
+    gesturesBound = true;
+
+    function dist(t) {
+      var dx = t[0].clientX - t[1].clientX;
+      var dy = t[0].clientY - t[1].clientY;
+      return Math.sqrt(dx * dx + dy * dy) || 1;
     }
-    try {
-      if (panZoom) { panZoom.destroy(); panZoom = null; }
-      panZoom = svgPanZoom(svg, {
-        controlIconsEnabled: false,
-        fit: true,
-        center: true,
-        minZoom: 0.4,
-        maxZoom: 12,
-        zoomScaleSensitivity: 0.35,
-        dblClickZoomEnabled: true,
-        mouseWheelZoomEnabled: true,
-        preventMouseEventsDefault: true,
-        contain: false,
-      });
-      panZoom.resize();
-      panZoom.fit();
-      panZoom.center();
-      window.addEventListener('resize', function () {
-        if (panZoom) { panZoom.resize(); panZoom.fit(); panZoom.center(); }
-      });
-    } catch (e) {
-      // pan-zoom 失败不影响静态展示
-      console.warn('svg-pan-zoom init failed', e);
+    function localMid(t) {
+      var r = stage.getBoundingClientRect();
+      return {
+        x: (t[0].clientX + t[1].clientX) / 2 - r.left,
+        y: (t[0].clientY + t[1].clientY) / 2 - r.top,
+      };
     }
+
+    var lastTapAt = 0;
+
+    stage.addEventListener('touchstart', function (e) {
+      if (!pz) return;
+      if (e.touches.length === 2) {
+        gesture = { mode: 'pinch', d: dist(e.touches), s: pz.s, x0: pz.x0, y0: pz.y0, m: localMid(e.touches) };
+        e.preventDefault();
+      } else if (e.touches.length === 1) {
+        var t = e.touches[0];
+        gesture = { mode: 'pan', x: t.clientX, y: t.clientY, x0: pz.x0, y0: pz.y0 };
+      }
+    }, { passive: false });
+
+    stage.addEventListener('touchmove', function (e) {
+      if (!pz || !gesture) return;
+      e.preventDefault();
+      var st = pzStageSize();
+      if (gesture.mode === 'pinch' && e.touches.length === 2) {
+        var k = dist(e.touches) / gesture.d;
+        pz.s = Math.max(0.02, Math.min(20, gesture.s * k));
+        var W = st.w / gesture.s;
+        var anchorX = gesture.x0 + (gesture.m.x / st.w) * W;
+        var anchorY = gesture.y0 + (gesture.m.y / st.h) * (st.h / gesture.s);
+        var W2 = st.w / pz.s;
+        pz.x0 = anchorX - (gesture.m.x / st.w) * W2;
+        pz.y0 = anchorY - (gesture.m.y / st.h) * (st.h / pz.s);
+        pzApply();
+      } else if (gesture.mode === 'pan' && e.touches.length === 1) {
+        var t = e.touches[0];
+        var W3 = st.w / pz.s;
+        pz.x0 = gesture.x0 - ((t.clientX - gesture.x) / st.w) * W3;
+        pz.y0 = gesture.y0 - ((t.clientY - gesture.y) / st.h) * (st.h / pz.s);
+        pzApply();
+      }
+    }, { passive: false });
+
+    stage.addEventListener('touchend', function (e) {
+      if (!pz) { gesture = null; return; }
+      if (e.touches.length === 1 && gesture && gesture.mode === 'pinch') {
+        var t = e.touches[0];
+        gesture = { mode: 'pan', x: t.clientX, y: t.clientY, x0: pz.x0, y0: pz.y0 };
+        return;
+      }
+      if (e.touches.length === 0) {
+        var now = Date.now();
+        if (gesture && gesture.mode === 'pan' && e.changedTouches && e.changedTouches.length === 1) {
+          var up = e.changedTouches[0];
+          var moved = Math.abs(up.clientX - gesture.x) + Math.abs(up.clientY - gesture.y);
+          if (moved < 12) {
+            if (now - lastTapAt < 320) {
+              var r = stage.getBoundingClientRect();
+              var fitS = pzFitScale() * 0.96;
+              if (pz.s > fitS * 1.6) pzFit();
+              else pzZoomAt((fitS * 2.4) / pz.s, up.clientX - r.left, up.clientY - r.top);
+              lastTapAt = 0;
+            } else {
+              lastTapAt = now;
+            }
+          }
+        }
+        gesture = null;
+      }
+    }, { passive: false });
+
+    stage.addEventListener('wheel', function (e) {
+      if (!pz) return;
+      e.preventDefault();
+      var r = stage.getBoundingClientRect();
+      pzZoomAt(e.deltaY < 0 ? 1.15 : 0.87, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
   }
 
   window.__render = function (code, theme, enableZoom, viewWidth) {
@@ -268,11 +387,13 @@
   });
 
   window.__zoom = function (action) {
-    if (!panZoom) return false;
-    if (action === 'in') panZoom.zoomIn();
-    else if (action === 'out') panZoom.zoomOut();
-    else if (action === 'reset') { panZoom.resetZoom(); panZoom.fit(); panZoom.center(); }
-    else if (action === 'fit') { panZoom.fit(); panZoom.center(); }
+    if (!pz) return false;
+    var cx = stage.clientWidth / 2;
+    var cy = stage.clientHeight / 2;
+    if (action === 'in') pzZoomAt(1.3, cx, cy);
+    else if (action === 'out') pzZoomAt(1 / 1.3, cx, cy);
+    else if (action === 'reset') pzActual();
+    else if (action === 'fit') pzFit();
     return true;
   };
 

@@ -141,12 +141,14 @@ class _MermaidFullscreenPageState extends State<MermaidFullscreenPage> {
                     children: <Widget>[
                       _ActionChip(
                         label: '适应屏幕',
-                        onTap: _ready ? () => _ctrl('fit') : null,
+                        // 不按 _ready 门控：JS 侧未就绪时会返回 false，界面不会误操作，
+                        // 但按 _ready 门控会导致"图已显示、按钮却一直是灰的"（实测）。
+                        onTap: () => _ctrl('fit'),
                         fg: fg,
                       ),
                       _ActionChip(
                         label: '1:1',
-                        onTap: _ready ? () => _ctrl('reset') : null,
+                        onTap: () => _ctrl('reset'),
                         fg: fg,
                       ),
                       if (widget.onShowSource != null)
