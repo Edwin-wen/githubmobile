@@ -131,7 +131,7 @@ jobs:
             flutter build apk --release --split-per-abi \
               --build-name "${{ steps.ver.outputs.name }}" \
               --build-number "${{ github.run_number }}" \
-              --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
+              $CLIENT_ID_DEFINE
 
       - name: 收集产物
         run: |
@@ -206,7 +206,7 @@ jobs:
             flutter build ios --release --no-codesign \
               --build-name "${{ steps.ver.outputs.name }}" \
               --build-number "${{ github.run_number }}" \
-              --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
+              $CLIENT_ID_DEFINE
 
       # 真机包没有证书装不了，另外产一个模拟器包，方便任何人本地冒烟
       - name: 构建模拟器包
@@ -215,7 +215,7 @@ jobs:
             flutter build ios --simulator --debug \
               --build-name "${{ steps.ver.outputs.name }}" \
               --build-number "${{ github.run_number }}" \
-              --dart-define=GITHUB_CLIENT_ID=${{ vars.GITHUB_CLIENT_ID }}
+              $CLIENT_ID_DEFINE
 
       - name: 打包
         run: |
